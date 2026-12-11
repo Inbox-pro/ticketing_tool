@@ -25,6 +25,17 @@ export interface SprintProgressMetrics {
 export class SprintsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private rethrowActiveSprintConflict(error: unknown): void {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') return;
+
+    const target = error.meta?.target;
+    // PostgreSQL's partial unique index can be reported by column or index name.
+    if (target === 'Sprint_one_active_per_project_idx' ||
+        (Array.isArray(target) && target.length === 1 && target[0] === 'projectId')) {
+      throw new ConflictException('Project already has an active sprint. Complete it first.');
+    }
+  }
+
   /**
    * Create a new sprint for a project with validation and status integrity.
    */
@@ -91,6 +102,7 @@ export class SprintsService {
         });
         break;
       } catch (error) {
+        this.rethrowActiveSprintConflict(error);
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
           continue;
         }
@@ -232,6 +244,9 @@ export class SprintsService {
     const effectiveEnd = dto.endDate ? new Date(dto.endDate) : sprint.endDate;
 
     if (dto.startDate !== undefined || dto.endDate !== undefined) {
+      if (isNaN(effectiveStart.getTime()) || isNaN(effectiveEnd.getTime())) {
+        throw new BadRequestException('Invalid startDate or endDate provided.');
+      }
       if (effectiveEnd <= effectiveStart) {
         throw new BadRequestException(
           `Sprint end date cannot be earlier than or equal to start date.`,
@@ -267,6 +282,9 @@ export class SprintsService {
         project: { select: { id: true, key: true, name: true } },
         _count: { select: { issues: true } },
       },
+    }).catch((error: unknown) => {
+      this.rethrowActiveSprintConflict(error);
+      throw error;
     });
 
     if (userId) {
@@ -316,6 +334,9 @@ export class SprintsService {
         project: { select: { id: true, key: true, name: true } },
         _count: { select: { issues: true } },
       },
+    }).catch((error: unknown) => {
+      this.rethrowActiveSprintConflict(error);
+      throw error;
     });
 
     if (userId) {
@@ -455,10 +476,6 @@ export class SprintsService {
     const sprint = await this.prisma.sprint.findUnique({ where: { id } });
     if (!sprint) {
       throw new NotFoundException(`Sprint with ID '${id}' was not found.`);
-    }
-
-    if (sprint.status === SprintStatus.completed) {
-      throw new BadRequestException('Completed sprints cannot be modified or reopened.');
     }
 
     return this.prisma.issue.findMany({

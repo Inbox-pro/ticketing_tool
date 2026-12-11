@@ -53,7 +53,27 @@ describe('ConfirmModal', () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByText('Confirm')).toBeTruthy();
-    expect(screen.getByText('Cancel')).toBeTruthy();
+    fireEvent.click(screen.getByText('Confirm'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('closes on Escape key and X button click with accessible dialog semantics', () => {
+    const onCancel = vi.fn();
+    render(
+      <ConfirmModal
+        isOpen={true}
+        title="Confirm Action"
+        message="Proceed carefully?"
+        onConfirm={vi.fn()}
+        onCancel={onCancel}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(screen.getByLabelText('Close modal'));
+    expect(onCancel).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,4 +1,4 @@
-export const BASE_URL = __ENV.TARGET_URL || 'http://localhost:4000/api';
+export const BASE_URL = __ENV.TARGET_URL || 'http://127.0.0.1:4105/api';
 
 export const DEFAULT_THRESHOLDS = {
   http_req_failed: ['rate<0.01'], // Less than 1% errors
@@ -7,11 +7,11 @@ export const DEFAULT_THRESHOLDS = {
 
 export const AUTH_CREDENTIALS = {
   admin: {
-    email: __ENV.ADMIN_EMAIL || 'admin@inbox.com',
+    emailOrId: __ENV.ADMIN_EMAIL || 'tejas@inbox.GoldMine.io',
     password: __ENV.ADMIN_PASSWORD || 'admin123',
   },
   support: {
-    email: __ENV.SUPPORT_EMAIL || 'support@inbox.com',
+    emailOrId: __ENV.SUPPORT_EMAIL || 'rahul.s@inbox.GoldMine.io',
     password: __ENV.SUPPORT_PASSWORD || 'support123',
   },
 };

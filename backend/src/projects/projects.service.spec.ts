@@ -141,6 +141,13 @@ describe('ProjectsService', () => {
       await expect(
         service.create({ key: 'NEWP', name: 'No Lead', leadId: 'missing-user' }),
       ).rejects.toThrow(BadRequestException);
+
+      prisma.project.findUnique.mockResolvedValueOnce(null);
+      prisma.user.findUnique.mockResolvedValueOnce({ id: 'user-1' });
+      prisma.user.findMany.mockResolvedValueOnce([{ id: 'user-1' }]);
+      await expect(
+        service.create({ key: 'NEWP', name: 'Bad Member', leadId: 'user-1', memberIds: ['ghost-user'] }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 
@@ -174,15 +181,24 @@ describe('ProjectsService', () => {
       prisma.project.findUnique.mockResolvedValueOnce(mockProject);
       prisma.user.findUnique.mockResolvedValueOnce(null);
       await expect(service.update('proj-1', { leadId: 'bad-lead' })).rejects.toThrow(BadRequestException);
+
+      prisma.project.findUnique.mockResolvedValueOnce(mockProject);
+      prisma.user.findMany.mockResolvedValueOnce([{ id: 'user-1' }]);
+      await expect(service.update('proj-1', { memberIds: ['missing-member'] })).rejects.toThrow(BadRequestException);
     });
   });
 
   describe('remove', () => {
-    it('should delete project or throw NotFoundException if missing', async () => {
+    it('should delete project or throw NotFoundException if missing, and unlink physical attachments', async () => {
+      const attSvc = { deleteFilesForIssue: jest.fn().mockResolvedValue(undefined) };
+      const svcWithAtt = new ProjectsService(prisma, attSvc as any);
+      prisma.attachment = { findMany: jest.fn().mockResolvedValueOnce([{ id: 'att-9', filename: 'doc.pdf' }]) };
       prisma.project.findUnique.mockResolvedValueOnce(mockProject);
       prisma.project.delete.mockResolvedValueOnce(mockProject);
-      const result = await service.remove('proj-1');
+      const result = await svcWithAtt.remove('proj-1');
       expect(result.message).toContain('permanently deleted');
+      expect(prisma.project.delete).toHaveBeenCalledWith({ where: { id: 'proj-1' } });
+      expect(attSvc.deleteFilesForIssue).toHaveBeenCalledWith([{ id: 'att-9', filename: 'doc.pdf' }]);
 
       prisma.project.findUnique.mockResolvedValueOnce(null);
       await expect(service.remove('invalid-id')).rejects.toThrow(NotFoundException);

@@ -1,0 +1,11 @@
+{
+  "rootDir": "..",
+  "testMatch": ["<rootDir>/src/vercel-serverless-e2e.spec.ts"],
+  "testEnvironment": "node",
+  "transform": {
+    "^.+\\.ts$": "ts-jest"
+  },
+  "moduleNameMapper": {
+    "^(\\.{1,2}/.*)\\.js$": "$1"
+  }
+}

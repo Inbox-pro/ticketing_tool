@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { SettingsService, DEFAULT_SETTINGS } from './settings.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
 
 describe('SettingsService', () => {
   let service: SettingsService;
@@ -34,6 +35,24 @@ describe('SettingsService', () => {
   });
 
   describe('getSettings', () => {
+    it('returns the winning settings row to both callers during concurrent initialization', async () => {
+      const initialized = { ...DEFAULT_SETTINGS, appName: 'Initialized workspace' };
+      prisma.settings.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(initialized);
+      prisma.settings.create
+        .mockResolvedValueOnce(initialized)
+        .mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('Unique constraint', {
+          code: 'P2002',
+          clientVersion: 'test',
+        }));
+
+      await expect(Promise.all([service.getSettings(), service.getSettings()]))
+        .resolves.toEqual([initialized, initialized]);
+      expect(prisma.settings.findUnique).toHaveBeenCalledTimes(3);
+    });
+
     it('should return existing singleton settings if present', async () => {
       prisma.settings.findUnique.mockResolvedValue({
         id: 'singleton',
@@ -85,6 +104,17 @@ describe('SettingsService', () => {
   });
 
   describe('resetSettings', () => {
+    it('does not overwrite role page access during a Project Manager reset', async () => {
+      const rolePageAccess = { reports: ['Admin'] };
+      prisma.settings.findUnique.mockResolvedValue({ ...DEFAULT_SETTINGS, rolePageAccess });
+      prisma.settings.update.mockResolvedValue({ ...DEFAULT_SETTINGS, rolePageAccess });
+
+      const result = await service.resetSettings({ preserveRolePageAccess: true });
+
+      expect(prisma.settings.update.mock.calls[0][0].data).not.toHaveProperty('rolePageAccess');
+      expect(result.rolePageAccess).toEqual(rolePageAccess);
+    });
+
     it('should reset workspace settings to defaults', async () => {
       prisma.settings.findUnique.mockResolvedValue({
         id: 'singleton',

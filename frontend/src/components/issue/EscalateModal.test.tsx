@@ -59,4 +59,15 @@ describe('EscalateModal', () => {
     );
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('closes cleanly when Escape key or Close modal button is pressed', () => {
+    const onClose = vi.fn();
+    render(<EscalateModal isOpen={true} issue={sampleIssue} onClose={onClose} />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(screen.getByLabelText('Close modal'));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
 });

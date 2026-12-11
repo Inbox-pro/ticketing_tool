@@ -37,7 +37,15 @@ const KEYS = {
   SAVED_FILTERS: 'inbox_saved_filters',
   CURRENT_USER: 'inbox_current_user_id',
   AUTH_SESSION: 'inbox_auth_session',
+  AUTH_TOKEN: 'inbox_auth_token',
+  THEME_OVERRIDE: 'inbox_theme_override',
 };
+
+export function clearTicketingStorage() {
+  for (const key of Object.values(KEYS)) {
+    localStorage.removeItem(key);
+  }
+}
 
 function safeGet<T>(key: string, fallback: T): T {
   try {
@@ -65,26 +73,7 @@ export const storage = {
   // Initialize and ensure seed data is loaded
   init(): void {
     if (!localStorage.getItem(KEYS.PROJECTS)) safeSet(KEYS.PROJECTS, INITIAL_PROJECTS);
-    if (!localStorage.getItem(KEYS.USERS)) {
-      safeSet(KEYS.USERS, INITIAL_USERS);
-    } else {
-      // Ensure existing saved users have passwords
-      const existingUsers = safeGet<User[]>(KEYS.USERS, INITIAL_USERS);
-      let updated = false;
-      const verifiedUsers = existingUsers.map(u => {
-        if (!u.password) {
-          const seedMatch = INITIAL_USERS.find(s => s.id === u.id || s.email.toLowerCase() === u.email.toLowerCase());
-          if (seedMatch) {
-            u.password = seedMatch.password;
-            updated = true;
-          }
-        }
-        return u;
-      });
-      if (updated) {
-        safeSet(KEYS.USERS, verifiedUsers);
-      }
-    }
+    storage.saveUsers(storage.getUsers());
     if (!localStorage.getItem(KEYS.ISSUES)) safeSet(KEYS.ISSUES, INITIAL_ISSUES);
     if (!localStorage.getItem(KEYS.SPRINTS)) safeSet(KEYS.SPRINTS, INITIAL_SPRINTS);
     if (!localStorage.getItem(KEYS.EPICS)) safeSet(KEYS.EPICS, INITIAL_EPICS);
@@ -146,10 +135,10 @@ export const storage = {
 
   // Users
   getUsers(): User[] {
-    return safeGet<User[]>(KEYS.USERS, INITIAL_USERS);
+    return safeGet<User[]>(KEYS.USERS, INITIAL_USERS).map(({ password, ...user }) => user);
   },
   saveUsers(users: User[]): void {
-    safeSet(KEYS.USERS, users);
+    safeSet(KEYS.USERS, users.map(({ password, ...user }) => user));
   },
 
   // Current User

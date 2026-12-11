@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { DEFAULT_SETTINGS } from '../settings/settings.service.js';
 import { ImportSystemDto } from './dto/import-system.dto.js';
 import {
   SystemHealthResponseDto,
@@ -14,7 +15,9 @@ import {
 } from './dto/system-health.dto.js';
 import { SystemInfoResponseDto } from './dto/system-info.dto.js';
 import * as bcrypt from 'bcrypt';
+import * as crypto from 'crypto';
 import {
+  Prisma,
   UserRole,
   SupportLevel,
   UserStatus,
@@ -136,7 +139,9 @@ export class SystemService {
             updatedAt: true,
           },
         }),
-        this.prisma.project.findMany(),
+        this.prisma.project.findMany({
+          include: { members: { select: { id: true } } },
+        }),
         this.prisma.epic.findMany(),
         this.prisma.sprint.findMany(),
         this.prisma.issue.findMany(),
@@ -155,9 +160,21 @@ export class SystemService {
         this.prisma.settings.findFirst(),
       ]);
 
+      const serializedProjects = projects.map((p: any) => {
+        const { members, ...rest } = p;
+        return {
+          ...rest,
+          memberIds: Array.isArray(members)
+            ? members.map((m: any) => m.id)
+            : Array.isArray(p.memberIds)
+              ? p.memberIds
+              : [],
+        };
+      });
+
       const recordCounts = {
         users: users.length,
-        projects: projects.length,
+        projects: serializedProjects.length,
         epics: epics.length,
         sprints: sprints.length,
         issues: issues.length,
@@ -191,7 +208,7 @@ export class SystemService {
         recordCounts,
         data: {
           users,
-          projects,
+          projects: serializedProjects,
           epics,
           sprints,
           issues,
@@ -220,9 +237,77 @@ export class SystemService {
     }
 
     const { data } = dto;
-    const defaultPasswordHash = await bcrypt.hash('admin123', 10);
+    const arrayCollections = [
+      'users',
+      'projects',
+      'sprints',
+      'epics',
+      'issues',
+      'comments',
+      'attachments',
+      'escalationRecords',
+      'savedFilters',
+      'activities',
+      'notifications',
+    ] as const;
+    for (const key of arrayCollections) {
+      const value = (data as Record<string, unknown>)[key];
+      if (value !== undefined && !Array.isArray(value)) {
+        throw new BadRequestException(`Invalid backup payload: "${key}" must be an array.`);
+      }
+    }
+    if (
+      data.settings !== undefined &&
+      data.settings !== null &&
+      (typeof data.settings !== 'object' || Array.isArray(data.settings))
+    ) {
+      throw new BadRequestException('Invalid backup payload: "settings" must be an object.');
+    }
+
+    const restoredUsers: Array<{ id?: string; role?: UserRole }> =
+      Array.isArray(data.users) ? data.users : [];
+    const auditUserId = adminUserId && (
+      restoredUsers.find(user => user?.id === adminUserId)?.id ??
+      restoredUsers.find(user => user?.role === UserRole.Admin && user.id)?.id
+    );
+    if (adminUserId && !auditUserId) {
+      throw new BadRequestException('The backup must include the initiating administrator or another administrator.');
+    }
 
     try {
+      // Preserve existing password hashes for matching users when backup omits passwords
+      const existingUsers =
+        (await this.prisma.user.findMany?.({
+          select: { id: true, email: true, password: true },
+        })) || [];
+      const passwordById = new Map<string, string>();
+      const passwordByEmail = new Map<string, string>();
+      for (const existing of existingUsers) {
+        if (existing?.id && existing?.password) {
+          passwordById.set(existing.id, existing.password);
+        }
+        if (existing?.email && existing?.password) {
+          passwordByEmail.set(String(existing.email).toLowerCase().trim(), existing.password);
+        }
+      }
+
+      const preparedUserPasswords = new Map<number, string>();
+      if (Array.isArray(data.users)) {
+        for (let idx = 0; idx < data.users.length; idx++) {
+          const u = data.users[idx];
+          const existingHash =
+            (typeof u?.password === 'string' && u.password.length > 0 ? u.password : null) ??
+            (u?.id ? passwordById.get(u.id) : undefined) ??
+            (u?.email ? passwordByEmail.get(String(u.email).toLowerCase().trim()) : undefined);
+          if (existingHash) {
+            preparedUserPasswords.set(idx, existingHash);
+          } else {
+            const randomSecret = crypto.randomBytes(24).toString('hex');
+            preparedUserPasswords.set(idx, await bcrypt.hash(randomSecret, 10));
+          }
+        }
+      }
+
       const restoredCounts = await this.prisma.$transaction(
         async (tx) => {
           // 1. Delete all records in reverse topological order (children first)
@@ -236,17 +321,18 @@ export class SystemService {
           await tx.epic.deleteMany();
           await tx.sprint.deleteMany();
           await tx.project.deleteMany();
+          await (tx as any).passwordResetToken?.deleteMany?.();
           await tx.user.deleteMany();
           await tx.settings.deleteMany();
 
           // 2. Insert records in topological order (parents first)
           let usersCount = 0;
           if (Array.isArray(data.users) && data.users.length > 0) {
-            const userRecords = data.users.map((u: any) => ({
+            const userRecords = data.users.map((u: any, idx: number) => ({
               id: u.id,
               name: u.name,
               email: u.email,
-              password: u.password ?? defaultPasswordHash,
+              password: preparedUserPasswords.get(idx)!,
               role: u.role ?? UserRole.Viewer,
               department: u.department ?? 'General',
               supportLevels: u.supportLevels ?? [SupportLevel.L1],
@@ -295,6 +381,21 @@ export class SystemService {
             }));
             const res = await tx.project.createMany({ data: projectRecords });
             projectsCount = res.count;
+
+            const validUserIds = new Set(
+              (Array.isArray(data.users) ? data.users : []).map((u: any) => u?.id).filter(Boolean),
+            );
+            for (const p of data.projects as any[]) {
+              const memberIds = Array.isArray(p?.memberIds)
+                ? p.memberIds.filter((uid: string) => validUserIds.has(uid))
+                : [];
+              if (memberIds.length > 0 && typeof tx.project?.update === 'function') {
+                await tx.project.update({
+                  where: { id: p.id },
+                  data: { members: { set: memberIds.map((id: string) => ({ id })) } },
+                });
+              }
+            }
           }
 
           let sprintsCount = 0;
@@ -415,12 +516,41 @@ export class SystemService {
             });
           }
 
-          if (adminUserId) {
+          if (Array.isArray(data.activities) && data.activities.length > 0) {
+            await tx.activityEvent.createMany({
+              data: data.activities.map((a: any) => ({
+                id: a.id,
+                issueId: a.issueId ?? null,
+                projectId: a.projectId ?? null,
+                userId: a.userId,
+                action: a.action,
+                details: a.details ?? '',
+                timestamp: a.timestamp ? new Date(a.timestamp) : new Date(),
+              })),
+            });
+          }
+
+          if (Array.isArray(data.notifications) && data.notifications.length > 0) {
+            await tx.notification.createMany({
+              data: data.notifications.map((n: any) => ({
+                id: n.id,
+                userId: n.userId,
+                title: n.title,
+                message: n.message ?? '',
+                type: n.type ?? 'system',
+                issueId: n.issueId ?? null,
+                read: Boolean(n.read),
+                createdAt: n.createdAt ? new Date(n.createdAt) : new Date(),
+              })),
+            });
+          }
+
+          if (auditUserId) {
             await tx.activityEvent.create({
               data: {
-                userId: adminUserId,
+                userId: auditUserId,
                 action: 'SYSTEM_IMPORT',
-                details: 'Database restored successfully from JSON backup snapshot',
+                details: `Database restored successfully from JSON backup snapshot. Initiated by administrator ${adminUserId}.`,
                 timestamp: new Date(),
               },
             });
@@ -445,6 +575,18 @@ export class SystemService {
         timestamp: new Date().toISOString(),
       };
     } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      if (
+        error instanceof Prisma.PrismaClientValidationError ||
+        (error instanceof Prisma.PrismaClientKnownRequestError &&
+          ['P2002', 'P2003', 'P2011', 'P2025'].includes(error.code))
+      ) {
+        throw new BadRequestException(
+          'Invalid backup snapshot structure or relational references.',
+        );
+      }
       this.logger.error('Database restore transaction failed:', error);
       throw new InternalServerErrorException(
         'An error occurred while restoring the database from backup.',
@@ -481,6 +623,7 @@ export class SystemService {
           await tx.epic.deleteMany();
           await tx.sprint.deleteMany();
           await tx.project.deleteMany();
+          await (tx as any).passwordResetToken?.deleteMany?.();
           await tx.user.deleteMany();
           await tx.settings.deleteMany();
 
@@ -522,11 +665,11 @@ export class SystemService {
               workspaceName: 'Acme Global Workspace',
               theme: 'light',
               notificationsEnabled: true,
-              slaSettings: { l1ResponseHours: 4, l1ResolutionHours: 24 },
-              notifications: {},
-              preferences: {},
-              slaRules: {},
-              rolePageAccess: {},
+              slaSettings: DEFAULT_SETTINGS.slaSettings,
+              notifications: DEFAULT_SETTINGS.notifications,
+              preferences: DEFAULT_SETTINGS.preferences,
+              slaRules: DEFAULT_SETTINGS.slaRules,
+              rolePageAccess: DEFAULT_SETTINGS.rolePageAccess,
             },
           });
 
@@ -568,9 +711,9 @@ export class SystemService {
           if (adminUserId) {
             await tx.activityEvent.create({
               data: {
-                userId: adminUserId,
+                userId: seedUsers[0].id,
                 action: 'SYSTEM_RESET',
-                details: 'Database reset to factory seeds completed',
+                details: `Database reset to factory seeds completed. Initiated by administrator ${adminUserId}.`,
                 timestamp: new Date(),
               },
             });

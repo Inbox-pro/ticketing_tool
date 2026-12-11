@@ -17,7 +17,6 @@ import {
   EscalationRecord
 } from '../types';
 import { storage } from '../services/storage';
-import { INITIAL_USERS } from '../data/seedData';
 import { 
   authApi, 
   usersApi, 
@@ -80,7 +79,7 @@ interface AppContextType {
 
   // Issue Actions
   createIssue: (data: Omit<Issue, 'id' | 'createdDate' | 'updatedDate' | 'escalationHistory' | 'attachments' | 'responseSLAHours' | 'resolutionSLAHours'>) => Issue;
-  updateIssue: (id: string, updates: Partial<Issue>) => void;
+  updateIssue: (id: string, updates: Partial<Issue>, options?: { skipRemoteSync?: boolean }) => Promise<boolean>;
   deleteIssue: (id: string) => void;
   escalateIssue: (issueId: string, toLevel: SupportLevel, reason: string, assignedToUserId?: string) => void;
   
@@ -100,23 +99,22 @@ interface AppContextType {
   deleteProject: (id: string) => Promise<void>;
 
   // Sprints
-  createSprint: (data: Omit<Sprint, 'id'>) => Promise<Sprint>;
+  createSprint: (data: Omit<Sprint, 'id'>) => Promise<Sprint | null>;
   updateSprint: (id: string, data: Partial<Sprint>) => void;
   startSprint: (id: string) => void;
   completeSprint: (id: string, targetSprintId?: string) => void;
   deleteSprint: (id: string) => void;
 
   // Epics
-  createEpic: (data: Omit<Epic, 'id'>) => Promise<Epic>;
-  updateEpic: (id: string, data: Partial<Epic>) => void;
+  createEpic: (data: Omit<Epic, 'id'>) => Promise<Epic | null>;
+  updateEpic: (id: string, data: Partial<Epic>) => Promise<boolean>;
   deleteEpic: (id: string) => void;
 
   // Team Users
   addUser: (data: Omit<User, 'id'>) => Promise<User | null>;
   updateUser: (id: string, data: Partial<User>) => Promise<User | null>;
   deleteUser: (id: string) => Promise<boolean>;
-  switchUser: (userId: string) => void;
-  setCurrentUser: (user: User) => void;
+  switchUser: (userId: string, password: string) => Promise<boolean>;
 
   // Notifications
   markNotificationRead: (id: string) => Promise<void>;
@@ -144,24 +142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isNotificationsLoading, setIsNotificationsLoading] = useState<boolean>(false);
   const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const activeUserIdRef = useRef<string | null>(null);
-
-  const mergeKnownPasswords = useCallback((freshUsers: User[]): User[] => {
-    const passMap = new Map<string, string>();
-    try {
-      storage.getUsers().forEach(u => {
-        if (u.password) passMap.set(u.id, u.password);
-      });
-      INITIAL_USERS.forEach(u => {
-        if (u.password && !passMap.has(u.id)) passMap.set(u.id, u.password);
-      });
-    } catch {
-      // ignore
-    }
-    return freshUsers.map(u => ({
-      ...u,
-      password: passMap.get(u.id) || u.password,
-    }));
-  }, []);
+  const isNotificationsLoadingRef = useRef<boolean>(false);
 
   const refreshUsers = useCallback(async () => {
     const token = tokenStorage.getToken();
@@ -170,17 +151,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUsersError(null);
     try {
       const dbUsers = await usersApi.listUsers();
-      const merged = mergeKnownPasswords(dbUsers);
-      setUsers(merged);
-      storage.saveUsers(merged);
+      if (tokenStorage.getToken() !== token) return;
+      setUsers(dbUsers);
+      storage.saveUsers(dbUsers);
     } catch (err) {
+      if (tokenStorage.getToken() !== token) return;
       const msg = err instanceof Error ? err.message : 'Failed to load users from database.';
       setUsersError(msg);
       console.error('[AppContext] Failed to refresh users:', err);
     } finally {
-      setIsUsersLoading(false);
+      if (tokenStorage.getToken() === token) setIsUsersLoading(false);
     }
-  }, [mergeKnownPasswords]);
+  }, []);
 
   const refreshProjects = useCallback(async () => {
     const token = tokenStorage.getToken();
@@ -204,7 +186,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshNotifications = useCallback(async () => {
     const token = tokenStorage.getToken();
-    if (!token) return;
+    if (!token || isNotificationsLoadingRef.current) return;
+    isNotificationsLoadingRef.current = true;
     setIsNotificationsLoading(true);
     setNotificationsError(null);
     try {
@@ -220,6 +203,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setNotificationsError(msg);
       console.error('[AppContext] Failed to refresh notifications:', err);
     } finally {
+      isNotificationsLoadingRef.current = false;
       setIsNotificationsLoading(false);
     }
   }, []);
@@ -228,9 +212,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [issues, setIssues] = useState<Issue[]>(() => storage.getIssues());
   const [users, setUsers] = useState<User[]>(() => storage.getUsers());
   const [currentUserId, setCurrentUserId] = useState<string>(() => storage.getCurrentUserId());
+  const [sessionUser, setSessionUser] = useState<User | null>(null);
   const [sprints, setSprints] = useState<Sprint[]>(() => storage.getSprints());
   const [epics, setEpics] = useState<Epic[]>(() => storage.getEpics());
   const [comments, setComments] = useState<Comment[]>(() => storage.getComments());
+  const issuesRef = useRef<Issue[]>(issues);
+  issuesRef.current = issues;
+  const commentsRef = useRef<Comment[]>(comments);
+  commentsRef.current = comments;
+  const sprintsRef = useRef<Sprint[]>(sprints);
+  sprintsRef.current = sprints;
+  const epicsRef = useRef<Epic[]>(epics);
+  epicsRef.current = epics;
   const [activity, setActivity] = useState<ActivityEvent[]>(() => storage.getActivity());
   const [notifications, setNotifications] = useState<Notification[]>(() => {
     const auth = storage.getAuthSession();
@@ -240,6 +233,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [];
   });
   const [settings, setSettings] = useState<Settings>(() => storage.getSettings());
+  const settingsRef = useRef<Settings>(settings);
+  settingsRef.current = settings;
   const [savedFilters, setSavedFilters] = useState<SavedFilter[]>(() => storage.getSavedFilters());
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
@@ -329,6 +324,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [persistThemeSetting]);
 
   const hydrateWorkspaceData = useCallback(async (userId: string) => {
+    const token = tokenStorage.getToken();
+    setUsersError(null);
+    setIsUsersLoading(true);
+    setNotificationsError(null);
+    isNotificationsLoadingRef.current = true;
     setIsNotificationsLoading(true);
     const [
       usersRes,
@@ -352,10 +352,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activityApi.getFeed({ limit: 50 }),
     ]);
 
+    if (activeUserIdRef.current !== userId || tokenStorage.getToken() !== token) return;
+
     if (usersRes.status === 'fulfilled' && Array.isArray(usersRes.value) && usersRes.value.length > 0) {
-      const merged = mergeKnownPasswords(usersRes.value);
-      setUsers(merged);
-      storage.saveUsers(merged);
+      setUsers(usersRes.value);
+      storage.saveUsers(usersRes.value);
     } else if (usersRes.status === 'rejected') {
       console.error('[Workspace Hydration] Failed to fetch database users list:', usersRes.reason);
       setUsersError(usersRes.reason instanceof Error ? usersRes.reason.message : 'Failed to fetch users from database.');
@@ -433,12 +434,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
+    isNotificationsLoadingRef.current = false;
     setIsNotificationsLoading(false);
-  }, [mergeKnownPasswords]);
+    setIsUsersLoading(false);
+  }, []);
+
+  const applySessionUser = useCallback((user: User) => {
+    activeUserIdRef.current = user.id;
+    setSessionUser(user);
+    setCurrentUserId(user.id);
+    setUsers(previous => previous.map(member => member.id === user.id ? user : member));
+    storage.saveCurrentUserId(user.id);
+    storage.saveAuthSession({ isAuthenticated: true, userId: user.id });
+  }, []);
 
   // Initialize storage and verify backend JWT session on mount
   useEffect(() => {
     storage.init();
+    let cancelled = false;
     async function verifySession() {
       const token = tokenStorage.getToken();
       if (!token) {
@@ -448,11 +461,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       try {
         const user = await authApi.getMe();
+        if (cancelled || tokenStorage.getToken() !== token) return;
         if (user && user.id) {
-          activeUserIdRef.current = user.id;
-          setCurrentUserId(user.id);
-          storage.saveCurrentUserId(user.id);
-          storage.saveAuthSession({ isAuthenticated: true, userId: user.id });
+          applySessionUser(user);
           setIsAuthenticated(true);
           await hydrateWorkspaceData(user.id);
         } else {
@@ -464,6 +475,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setIsAuthenticated(false);
         }
       } catch (err) {
+        if (cancelled || tokenStorage.getToken() !== token) return;
         console.warn('[Session Verification] Stored token invalid or expired:', err);
         activeUserIdRef.current = null;
         tokenStorage.clearToken();
@@ -472,16 +484,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         storage.saveNotifications([]);
         setIsAuthenticated(false);
       } finally {
-        setIsAuthLoading(false);
+        if (!cancelled) setIsAuthLoading(false);
       }
     }
     verifySession();
-  }, [hydrateWorkspaceData]);
+    return () => { cancelled = true; };
+  }, [applySessionUser, hydrateWorkspaceData]);
 
   // Current user resolution
   const currentUser = useMemo(() => {
     const found = users.find(u => u.id === currentUserId);
-    return found || users[0] || {
+    return found || sessionUser || users[0] || {
       id: 'user-1',
       name: 'Tejas Chauhan',
       email: 'tejas@inbox.GoldMine.io',
@@ -492,7 +505,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       timezone: 'UTC',
       status: 'Active',
     };
-  }, [users, currentUserId]);
+  }, [users, currentUserId, sessionUser]);
 
   const unreadNotificationCount = useMemo(() => {
     if (!Array.isArray(notifications)) return 0;
@@ -608,48 +621,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
+    const hasToken = Boolean(tokenStorage.getToken());
+    const backendType = (data.type as string) === 'Sub-task' ? 'Sub_task' : data.type;
+
     // Dispatch to backend API to persist issue and trigger backend notifications
     issuesApi
       .createIssue({
         title: data.title,
         description: data.description,
         projectId: data.projectId,
-        type: data.type,
+        type: backendType,
+        status: data.status,
         priority: data.priority,
         supportLevel: data.supportLevel,
         assigneeId: data.assigneeId,
         sprintId: data.sprintId,
         epicId: data.epicId,
         labels: data.labels,
+        dueDate: data.dueDate,
         estimatedTime: data.estimatedTime,
         storyPoints: data.storyPoints,
       })
       .then(backendIssue => {
         if (backendIssue && backendIssue.id && backendIssue.id !== newId) {
           setIssues(prev => {
-            const next = prev.map(i => i.id === newId ? { ...i, id: backendIssue.id } : i);
+            const next = prev.map(i => i.id === newId ? { ...i, ...backendIssue, id: backendIssue.id } : i);
             storage.saveIssues(next);
             return next;
           });
         }
         refreshNotifications();
+        if (hasToken) {
+          addToast('Issue Created', `${backendIssue?.id || newId} was successfully created.`, 'success');
+        }
       })
       .catch(err => {
         console.warn('[AppContext] Backend createIssue error:', err);
+        if (hasToken) {
+          setIssues(prev => {
+            const next = prev.filter(i => i.id !== newId);
+            storage.saveIssues(next);
+            return next;
+          });
+          addToast('Create Issue Failed', err?.message || `Could not save ${newId} to server.`, 'error');
+        }
       });
 
-    addToast('Issue Created', `${newId} was successfully created.`, 'success');
+    if (!hasToken) {
+      addToast('Issue Created', `${newId} was successfully created.`, 'success');
+    }
     return newIssue;
-  }, [projects, issues, settings.slaRules, currentUser, logActivity, pushNotification, addToast, refreshNotifications]);
+  }, [projects, issues, settings.slaSettings, settings.slaRules, currentUser, logActivity, pushNotification, addToast, refreshNotifications]);
 
-  const updateIssue = useCallback((id: string, updates: Partial<Issue>) => {
+  const updateIssue = useCallback(async (id: string, updates: Partial<Issue>, options?: { skipRemoteSync?: boolean }): Promise<boolean> => {
+    const previousIssue = issuesRef.current.find(i => i.id === id);
+    const hasSprintUpdate = Object.prototype.hasOwnProperty.call(updates, 'sprintId');
+    const normalizedUpdates: Partial<Issue> = { ...updates };
+    if (hasSprintUpdate && (!updates.sprintId || updates.sprintId === 'backlog')) {
+      normalizedUpdates.sprintId = undefined;
+    }
+
     setIssues(prev => {
       const current = prev.find(i => i.id === id);
       if (!current) return prev;
 
       const updated: Issue = {
         ...current,
-        ...updates,
+        ...normalizedUpdates,
         updatedDate: new Date().toISOString(),
       };
 
@@ -658,9 +696,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updated.resolvedAt = new Date().toISOString();
       }
 
-      // If priority changed, update SLA rules
-      if (updates.priority && updates.priority !== current.priority) {
-        const rule = settings.slaRules[updates.priority];
+      // If supportLevel or priority changed, sync optimistic SLA thresholds with backend policy
+      if (
+        (updates.supportLevel && updates.supportLevel !== current.supportLevel) ||
+        (updates.priority && updates.priority !== current.priority)
+      ) {
+        const tier = updates.supportLevel || current.supportLevel;
+        const slaMap = settings.slaSettings;
+        const tierHours =
+          tier === 'L1' && slaMap?.l1ResponseHours && slaMap?.l1ResolutionHours
+            ? { responseHours: slaMap.l1ResponseHours, resolutionHours: slaMap.l1ResolutionHours }
+            : tier === 'L2' && slaMap?.l2ResponseHours && slaMap?.l2ResolutionHours
+              ? { responseHours: slaMap.l2ResponseHours, resolutionHours: slaMap.l2ResolutionHours }
+              : tier === 'L3' && slaMap?.l3ResponseHours && slaMap?.l3ResolutionHours
+                ? { responseHours: slaMap.l3ResponseHours, resolutionHours: slaMap.l3ResolutionHours }
+                : null;
+        const rule = tierHours || settings.slaRules[updates.priority || current.priority];
         if (rule) {
           updated.responseSLAHours = rule.responseHours;
           updated.resolutionSLAHours = rule.resolutionHours;
@@ -711,26 +762,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return next;
     });
 
+    if (options?.skipRemoteSync) {
+      return true;
+    }
+
+    const hasToken = Boolean(tokenStorage.getToken());
+    const requests: Promise<any>[] = [];
+
     // Dispatch status change to dedicated endpoint
     if (updates.status) {
-      issuesApi
-        .updateStatus(id, updates.status)
-        .then(() => refreshNotifications())
-        .catch(err => {
-          console.warn('[AppContext] Backend updateStatus error:', err);
-        });
+      requests.push(issuesApi.updateStatus(id, updates.status));
     }
 
     // Dispatch all ticket attributes to backend to ensure full PostgreSQL persistence
     const backendPayload: any = {};
     if (updates.title !== undefined) backendPayload.title = updates.title;
     if (updates.description !== undefined) backendPayload.description = updates.description;
-    if (updates.type !== undefined) backendPayload.type = updates.type;
+    if (updates.type !== undefined) {
+      backendPayload.type = (updates.type as string) === 'Sub-task' ? 'Sub_task' : updates.type;
+    }
     if (updates.priority !== undefined) backendPayload.priority = updates.priority;
     if (updates.supportLevel !== undefined) backendPayload.supportLevel = updates.supportLevel;
     if (updates.assigneeId !== undefined) backendPayload.assigneeId = updates.assigneeId;
-    if (updates.sprintId !== undefined) backendPayload.sprintId = updates.sprintId;
-    if (updates.epicId !== undefined) backendPayload.epicId = updates.epicId;
+    if (hasSprintUpdate) {
+      backendPayload.sprintId = updates.sprintId || 'backlog';
+    }
+    if (Object.prototype.hasOwnProperty.call(updates, 'epicId')) {
+      backendPayload.epicId = updates.epicId || '';
+    }
     if (updates.labels !== undefined) backendPayload.labels = updates.labels;
     if (updates.dueDate !== undefined) backendPayload.dueDate = updates.dueDate;
     if (updates.storyPoints !== undefined) backendPayload.storyPoints = updates.storyPoints;
@@ -738,18 +797,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (updates.remainingTime !== undefined) backendPayload.remainingTime = updates.remainingTime;
 
     if (Object.keys(backendPayload).length > 0) {
-      issuesApi
-        .updateIssue(id, backendPayload)
-        .then(() => refreshNotifications())
-        .catch(err => {
-          console.warn('[AppContext] Backend updateIssue error:', err);
-        });
+      requests.push(issuesApi.updateIssue(id, backendPayload));
     }
 
-    addToast('Issue Updated', `Changes to ${id} have been saved.`, 'info');
-  }, [settings.slaRules, currentUser, users, logActivity, pushNotification, addToast, refreshNotifications]);
+    if (requests.length > 0) {
+      try {
+        const responses = await Promise.all(requests);
+        const latestServerIssue = [...responses].reverse().find((r) => r && r.id === id);
+        if (latestServerIssue) {
+          setIssues(prev => {
+            const next = prev.map(i => (i.id === id ? { ...i, ...latestServerIssue } : i));
+            storage.saveIssues(next);
+            return next;
+          });
+        }
+        refreshNotifications();
+        addToast('Issue Updated', `Changes to ${id} have been saved.`, 'info');
+        return true;
+      } catch (err: any) {
+        console.warn('[AppContext] Backend updateIssue error:', err);
+        if (hasToken && previousIssue) {
+          setIssues(prev => {
+            const next = prev.map(i => (i.id === id ? previousIssue : i));
+            storage.saveIssues(next);
+            return next;
+          });
+          addToast('Update Failed', err?.message || `Could not save changes to ${id}.`, 'error');
+          return false;
+        }
+        addToast('Issue Updated', `Changes to ${id} have been saved.`, 'info');
+        return true;
+      }
+    }
+
+    if (!hasToken) {
+      addToast('Issue Updated', `Changes to ${id} have been saved.`, 'info');
+    }
+    return true;
+  }, [settings.slaSettings, settings.slaRules, currentUser, users, logActivity, pushNotification, addToast, refreshNotifications]);
 
   const deleteIssue = useCallback((id: string) => {
+    const previousIssue = issuesRef.current.find(i => i.id === id);
+    const hasToken = Boolean(tokenStorage.getToken());
+
     setIssues(prev => {
       const issue = prev.find(i => i.id === id);
       const next = prev.filter(i => i.id !== id);
@@ -769,15 +859,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Call backend API to delete issue from PostgreSQL
     issuesApi
       .deleteIssue(id)
+      .then(() => {
+        if (hasToken) {
+          addToast('Issue Deleted', `${id} was removed.`, 'warning');
+        }
+      })
       .catch(err => {
         console.warn('[AppContext] Backend deleteIssue error:', err);
+        if (hasToken && previousIssue) {
+          setIssues(prev => {
+            const next = prev.some(i => i.id === id) ? prev : [previousIssue, ...prev];
+            storage.saveIssues(next);
+            return next;
+          });
+          addToast('Delete Failed', err?.message || `Could not delete ${id} from server.`, 'error');
+        }
       });
 
-    addToast('Issue Deleted', `${id} was removed.`, 'warning');
+    if (!hasToken) {
+      addToast('Issue Deleted', `${id} was removed.`, 'warning');
+    }
   }, [currentUser, logActivity, addToast]);
 
   // Escalation Action
   const escalateIssue = useCallback((issueId: string, toLevel: SupportLevel, reason: string, assignedToUserId?: string) => {
+    const previousIssue = issuesRef.current.find(i => i.id === issueId);
+    const previousComments = commentsRef.current;
+    const hasToken = Boolean(tokenStorage.getToken());
+
     setIssues(prev => {
       const issue = prev.find(i => i.id === issueId);
       if (!issue) return prev;
@@ -856,16 +965,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reason,
         assignedToUserId,
       })
-      .then(() => refreshNotifications())
+      .then((backendUpdated) => {
+        if (backendUpdated && backendUpdated.id) {
+          setIssues(prev => {
+            const next = prev.map(i => (i.id === issueId ? { ...i, ...backendUpdated } : i));
+            storage.saveIssues(next);
+            return next;
+          });
+        }
+        refreshNotifications();
+        if (hasToken) {
+          addToast('Ticket Escalated', `Ticket ${issueId} escalated to ${toLevel}.`, 'success');
+        }
+      })
       .catch(err => {
         console.warn('[AppContext] Backend escalateIssue error:', err);
+        if (hasToken && previousIssue) {
+          setIssues(prev => {
+            const next = prev.map(i => (i.id === issueId ? previousIssue : i));
+            storage.saveIssues(next);
+            return next;
+          });
+          setComments(previousComments);
+          storage.saveComments(previousComments);
+          addToast('Escalation Failed', err?.message || `You may not have permission to escalate ${issueId}.`, 'error');
+        }
       });
 
-    addToast('Ticket Escalated', `Ticket ${issueId} escalated to ${toLevel}.`, 'success');
+    if (!hasToken) {
+      addToast('Ticket Escalated', `Ticket ${issueId} escalated to ${toLevel}.`, 'success');
+    }
   }, [currentUser, users, logActivity, pushNotification, addToast, refreshNotifications]);
 
   // Comment Actions
   const addComment = useCallback((issueId: string, content: string, type: 'public' | 'internal') => {
+    const hasToken = Boolean(tokenStorage.getToken());
     const tempId = 'comm-' + Date.now();
     const newComment: Comment = {
       id: tempId,
@@ -882,7 +1016,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return next;
     });
 
-    const issue = issues.find(i => i.id === issueId);
+    const issue = issuesRef.current.find(i => i.id === issueId);
     logActivity({
       issueId,
       projectId: issue?.projectId,
@@ -891,9 +1025,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       details: `added a ${type === 'internal' ? 'internal note' : 'public reply'} on ${issueId}`,
     });
 
-    // If first response on an open issue by support agent, record firstRespondedAt
-    if (issue && !issue.firstRespondedAt && type === 'public') {
-      updateIssue(issueId, { firstRespondedAt: new Date().toISOString() });
+    // If first response on an open issue by staff (non-Viewer), record firstRespondedAt optimistically
+    if (issue && !issue.firstRespondedAt && type === 'public' && currentUser.role !== 'Viewer') {
+      void updateIssue(issueId, { firstRespondedAt: new Date().toISOString() }, { skipRemoteSync: true });
     }
 
     // Dispatch comment to backend to create persistent Comment and trigger comment notification
@@ -912,49 +1046,94 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             return next;
           });
         }
+        if (hasToken) {
+          addToast(type === 'internal' ? 'Internal Note Added' : 'Comment Published', '', 'success');
+        }
         return refreshNotifications();
       })
       .catch(err => {
         console.warn('[AppContext] Backend addComment error:', err);
+        if (hasToken) {
+          setComments(prev => {
+            const next = prev.filter(c => c.id !== tempId);
+            storage.saveComments(next);
+            return next;
+          });
+          addToast('Comment Failed', err?.message || 'Could not save comment to server.', 'error');
+        }
       });
 
-    addToast(type === 'internal' ? 'Internal Note Added' : 'Comment Published', '', 'success');
-  }, [currentUser, issues, logActivity, updateIssue, addToast, refreshNotifications]);
+    if (!hasToken) {
+      addToast(type === 'internal' ? 'Internal Note Added' : 'Comment Published', '', 'success');
+    }
+  }, [currentUser, logActivity, updateIssue, addToast, refreshNotifications]);
 
   const editComment = useCallback((commentId: string, content: string) => {
-    let targetIssueId = '';
+    const hasToken = Boolean(tokenStorage.getToken());
+    const previousComment = commentsRef.current.find(c => c.id === commentId);
+    const targetIssueId = previousComment?.issueId || '';
+
     setComments(prev => {
-      const match = prev.find(c => c.id === commentId);
-      if (match) targetIssueId = match.issueId;
       const next = prev.map(c => c.id === commentId ? { ...c, content, updatedAt: new Date().toISOString() } : c);
       storage.saveComments(next);
       return next;
     });
 
     if (targetIssueId) {
-      issuesApi.editComment(targetIssueId, commentId, content).catch(err => {
-        console.warn('[AppContext] Backend editComment error:', err);
-      });
+      issuesApi
+        .editComment(targetIssueId, commentId, content)
+        .then(() => {
+          if (hasToken) addToast('Comment Updated', '', 'info');
+        })
+        .catch(err => {
+          console.warn('[AppContext] Backend editComment error:', err);
+          if (hasToken && previousComment) {
+            setComments(prev => {
+              const next = prev.map(c => (c.id === commentId ? previousComment : c));
+              storage.saveComments(next);
+              return next;
+            });
+            addToast('Edit Failed', err?.message || 'Could not update comment.', 'error');
+          }
+        });
     }
-    addToast('Comment Updated', '', 'info');
+    if (!hasToken || !targetIssueId) {
+      addToast('Comment Updated', '', 'info');
+    }
   }, [addToast]);
 
   const deleteComment = useCallback((commentId: string) => {
-    let targetIssueId = '';
+    const hasToken = Boolean(tokenStorage.getToken());
+    const previousComment = commentsRef.current.find(c => c.id === commentId);
+    const targetIssueId = previousComment?.issueId || '';
+
     setComments(prev => {
-      const match = prev.find(c => c.id === commentId);
-      if (match) targetIssueId = match.issueId;
       const next = prev.filter(c => c.id !== commentId);
       storage.saveComments(next);
       return next;
     });
 
     if (targetIssueId) {
-      issuesApi.deleteComment(targetIssueId, commentId).catch(err => {
-        console.warn('[AppContext] Backend deleteComment error:', err);
-      });
+      issuesApi
+        .deleteComment(targetIssueId, commentId)
+        .then(() => {
+          if (hasToken) addToast('Comment Deleted', '', 'warning');
+        })
+        .catch(err => {
+          console.warn('[AppContext] Backend deleteComment error:', err);
+          if (hasToken && previousComment) {
+            setComments(prev => {
+              const next = prev.some(c => c.id === commentId) ? prev : [previousComment, ...prev];
+              storage.saveComments(next);
+              return next;
+            });
+            addToast('Delete Failed', err?.message || 'Could not delete comment.', 'error');
+          }
+        });
     }
-    addToast('Comment Deleted', '', 'warning');
+    if (!hasToken || !targetIssueId) {
+      addToast('Comment Deleted', '', 'warning');
+    }
   }, [addToast]);
 
   const refreshIssueComments = useCallback(async (issueId: string) => {
@@ -1070,13 +1249,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       addToast('Project Updated', 'Project settings saved.', 'info');
     } catch (err) {
-      console.warn('[AppContext] Backend updateProject error, fallback to local state:', err);
-      setProjects(prev => {
-        const next = prev.map(p => p.id === id ? { ...p, ...data } : p);
-        storage.saveProjects(next);
-        return next;
-      });
-      addToast('Project Updated', 'Project settings saved.', 'info');
+      addToast('Failed to Update Project', err instanceof Error ? err.message : 'Could not save project settings.', 'error');
+      throw err;
     }
   }, [addToast]);
 
@@ -1084,7 +1258,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       await projectsApi.deleteProject(id);
     } catch (err) {
-      console.warn('[AppContext] Backend deleteProject error, fallback to local state:', err);
+      addToast('Failed to Delete Project', err instanceof Error ? err.message : 'Could not delete the project.', 'error');
+      throw err;
     }
     setProjects(prev => {
       const proj = prev.find(p => p.id === id);
@@ -1099,12 +1274,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return next;
     });
+    setIssues(prev => {
+      const next = prev.filter(i => i.projectId !== id);
+      storage.saveIssues(next);
+      return next;
+    });
+    setSprints(prev => {
+      const next = prev.filter(s => s.projectId !== id);
+      storage.saveSprints(next);
+      return next;
+    });
+    setEpics(prev => {
+      const next = prev.filter(e => e.projectId !== id);
+      storage.saveEpics(next);
+      return next;
+    });
     addToast('Project Deleted', 'Project removed.', 'warning');
   }, [currentUser, logActivity, addToast]);
 
   // Sprint Actions
   const createSprint = useCallback(async (data: Omit<Sprint, 'id'>) => {
-    const tempId = 'sprint-' + (sprints.length + 1);
+    const hasToken = Boolean(tokenStorage.getToken());
+    const tempId = 'sprint-temp-' + Date.now();
     const tempSprint: Sprint = {
       ...data,
       id: tempId,
@@ -1126,15 +1317,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast('Sprint Created', `${data.name} is ready.`, 'success');
         return created;
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('[AppContext] Backend createSprint error, persisted locally:', err);
+      if (hasToken) {
+        setSprints(prev => {
+          const next = prev.filter(s => s.id !== tempId);
+          storage.saveSprints(next);
+          return next;
+        });
+        addToast('Create Sprint Failed', err?.message || 'Could not create sprint.', 'error');
+        return null;
+      }
     }
 
     addToast('Sprint Created', `${data.name} is ready.`, 'success');
     return tempSprint;
-  }, [sprints.length, addToast]);
+  }, [addToast]);
 
   const updateSprint = useCallback(async (id: string, data: Partial<Sprint>) => {
+    const hasToken = Boolean(tokenStorage.getToken());
+    const prevSprint = sprintsRef.current.find(s => s.id === id);
     setSprints(prev => {
       const next = prev.map(s => s.id === id ? { ...s, ...data } : s);
       storage.saveSprints(next);
@@ -1142,14 +1344,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     try {
       await sprintsApi.updateSprint(id, data);
-    } catch (err) {
+      addToast('Sprint Updated', '', 'info');
+    } catch (err: any) {
       console.warn('[AppContext] Backend updateSprint error, persisted locally:', err);
+      if (hasToken && prevSprint) {
+        setSprints(prev => {
+          const next = prev.map(s => (s.id === id ? prevSprint : s));
+          storage.saveSprints(next);
+          return next;
+        });
+        addToast('Update Sprint Failed', err?.message || 'Could not update sprint.', 'error');
+      } else {
+        addToast('Sprint Updated', '', 'info');
+      }
     }
-    addToast('Sprint Updated', '', 'info');
   }, [addToast]);
 
   const startSprint = useCallback(async (id: string) => {
-    const target = sprints.find(s => s.id === id);
+    const hasToken = Boolean(tokenStorage.getToken());
+    const target = sprintsRef.current.find(s => s.id === id);
     setSprints(prev => {
       const next = prev.map(s => s.id === id ? { ...s, status: 'active' as const } : s);
       storage.saveSprints(next);
@@ -1158,8 +1371,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       await sprintsApi.startSprint(id);
-    } catch (err) {
+    } catch (err: any) {
       console.warn('[AppContext] Backend startSprint error, persisted locally:', err);
+      if (hasToken && target) {
+        setSprints(prev => {
+          const next = prev.map(s => (s.id === id ? target : s));
+          storage.saveSprints(next);
+          return next;
+        });
+        addToast('Start Sprint Failed', err?.message || 'Could not start sprint.', 'error');
+        return;
+      }
     }
 
     if (target) {
@@ -1176,10 +1398,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
     addToast('Sprint Started', 'Active sprint initiated.', 'success');
-  }, [currentUser, sprints, logActivity, pushNotification, addToast]);
+  }, [currentUser, logActivity, pushNotification, addToast]);
 
   const completeSprint = useCallback(async (id: string, targetSprintId?: string) => {
-    const target = sprints.find(s => s.id === id);
+    const hasToken = Boolean(tokenStorage.getToken());
+    const target = sprintsRef.current.find(s => s.id === id);
+    const prevIssues = issuesRef.current;
+
     setSprints(prev => {
       const next = prev.map(s => s.id === id ? { ...s, status: 'completed' as const, completedDate: new Date().toISOString() } : s);
       storage.saveSprints(next);
@@ -1203,8 +1428,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       await sprintsApi.completeSprint(id, targetSprintId);
-    } catch (err) {
+    } catch (err: any) {
       console.warn('[AppContext] Backend completeSprint error, persisted locally:', err);
+      if (hasToken && target) {
+        setSprints(prev => {
+          const next = prev.map(s => (s.id === id ? target : s));
+          storage.saveSprints(next);
+          return next;
+        });
+        setIssues(prevIssues);
+        storage.saveIssues(prevIssues);
+        addToast('Complete Sprint Failed', err?.message || 'Could not complete sprint.', 'error');
+        return;
+      }
     }
 
     if (target) {
@@ -1221,9 +1457,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
     addToast('Sprint Completed', 'Sprint finalized.', 'success');
-  }, [currentUser, sprints, logActivity, pushNotification, addToast]);
+  }, [currentUser, logActivity, pushNotification, addToast]);
 
   const deleteSprint = useCallback(async (id: string) => {
+    const hasToken = Boolean(tokenStorage.getToken());
+    const prevSprint = sprintsRef.current.find(s => s.id === id);
+    const prevIssues = issuesRef.current;
+
     setSprints(prev => {
       const next = prev.filter(s => s.id !== id);
       storage.saveSprints(next);
@@ -1237,15 +1477,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     try {
       await sprintsApi.deleteSprint(id);
-    } catch (err) {
+      addToast('Sprint Deleted', '', 'warning');
+    } catch (err: any) {
       console.warn('[AppContext] Backend deleteSprint error, persisted locally:', err);
+      if (hasToken && prevSprint) {
+        setSprints(prev => {
+          const next = prev.some(s => s.id === id) ? prev : [...prev, prevSprint];
+          storage.saveSprints(next);
+          return next;
+        });
+        setIssues(prevIssues);
+        storage.saveIssues(prevIssues);
+        addToast('Delete Sprint Failed', err?.message || 'Could not delete sprint.', 'error');
+      } else {
+        addToast('Sprint Deleted', '', 'warning');
+      }
     }
-    addToast('Sprint Deleted', '', 'warning');
   }, [addToast]);
 
   // Epic Actions
   const createEpic = useCallback(async (data: Omit<Epic, 'id'>) => {
-    const tempId = 'epic-' + (epics.length + 1);
+    const hasToken = Boolean(tokenStorage.getToken());
+    const tempId = 'epic-temp-' + Date.now();
     const tempEpic: Epic = {
       ...data,
       id: tempId,
@@ -1267,15 +1520,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast('Epic Created', `${data.name} created.`, 'success');
         return created;
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('[AppContext] Backend createEpic error, persisted locally:', err);
+      if (hasToken) {
+        setEpics(prev => {
+          const next = prev.filter(e => e.id !== tempId);
+          storage.saveEpics(next);
+          return next;
+        });
+        addToast('Create Epic Failed', err?.message || 'Could not create epic.', 'error');
+        return null;
+      }
     }
 
     addToast('Epic Created', `${data.name} created.`, 'success');
     return tempEpic;
-  }, [epics.length, addToast]);
+  }, [addToast]);
 
   const updateEpic = useCallback(async (id: string, data: Partial<Epic>) => {
+    const hasToken = Boolean(tokenStorage.getToken());
+    const prevEpic = epicsRef.current.find(e => e.id === id);
     setEpics(prev => {
       const next = prev.map(e => e.id === id ? { ...e, ...data } : e);
       storage.saveEpics(next);
@@ -1283,13 +1547,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     try {
       await epicsApi.updateEpic(id, data);
-    } catch (err) {
+      addToast('Epic Updated', '', 'info');
+      return true;
+    } catch (err: any) {
       console.warn('[AppContext] Backend updateEpic error, persisted locally:', err);
+      if (hasToken) {
+        if (prevEpic) {
+          setEpics(prev => {
+            const next = prev.map(e => (e.id === id ? prevEpic : e));
+            storage.saveEpics(next);
+            return next;
+          });
+        }
+        addToast('Update Epic Failed', err?.message || 'Could not update epic.', 'error');
+        return false;
+      }
+      addToast('Epic Updated', '', 'info');
+      return true;
     }
-    addToast('Epic Updated', '', 'info');
   }, [addToast]);
 
   const deleteEpic = useCallback(async (id: string) => {
+    const hasToken = Boolean(tokenStorage.getToken());
+    const prevEpic = epicsRef.current.find(e => e.id === id);
+    const prevIssues = issuesRef.current;
+
     setEpics(prev => {
       const next = prev.filter(e => e.id !== id);
       storage.saveEpics(next);
@@ -1302,20 +1584,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     try {
       await epicsApi.deleteEpic(id);
-    } catch (err) {
+      addToast('Epic Removed', '', 'warning');
+    } catch (err: any) {
       console.warn('[AppContext] Backend deleteEpic error, persisted locally:', err);
+      if (hasToken && prevEpic) {
+        setEpics(prev => {
+          const next = prev.some(e => e.id === id) ? prev : [...prev, prevEpic];
+          storage.saveEpics(next);
+          return next;
+        });
+        setIssues(prevIssues);
+        storage.saveIssues(prevIssues);
+        addToast('Delete Epic Failed', err?.message || 'Could not delete epic.', 'error');
+      } else {
+        addToast('Epic Removed', '', 'warning');
+      }
     }
-    addToast('Epic Removed', '', 'warning');
   }, [addToast]);
 
   // Team Users Actions
   const addUser = useCallback(async (data: Omit<User, 'id'>): Promise<User | null> => {
-    const rawPassword = data.password || 'welcome123';
+    if (!data.password || data.password.length < 8) {
+      addToast('Invalid Password', 'Password must be at least 8 characters long.', 'error');
+      return null;
+    }
     try {
       const createdUser = await usersApi.createUser({
         name: data.name,
         email: data.email,
-        password: rawPassword,
+        password: data.password,
         role: data.role,
         department: data.department || 'Operations',
         supportLevels: data.supportLevels,
@@ -1324,18 +1621,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         status: data.status,
       });
 
-      const userWithCreds: User = {
-        ...createdUser,
-        password: rawPassword,
-      };
-
       setUsers(prev => {
-        const next = [...prev.filter(u => u.id !== userWithCreds.id), userWithCreds];
+        const next = [...prev.filter(u => u.id !== createdUser.id), createdUser];
         storage.saveUsers(next);
         return next;
       });
-      addToast('Member Added', `${userWithCreds.name} added to workspace.`, 'success');
-      return userWithCreds;
+      addToast('Member Added', `${createdUser.name} added to workspace.`, 'success');
+      return createdUser;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to create user in database.';
       addToast('Failed to Add Member', msg, 'error');
@@ -1346,8 +1638,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateUser = useCallback(async (id: string, data: Partial<User>): Promise<User | null> => {
     try {
       const updatedUser = await usersApi.updateUser(id, data);
+      setSessionUser(previous => previous?.id === id ? updatedUser : previous);
       setUsers(prev => {
-        const next = prev.map(u => (u.id === id ? { ...updatedUser, password: data.password || u.password } : u));
+        const next = prev.map(u => (u.id === id ? updatedUser : u));
         storage.saveUsers(next);
         return next;
       });
@@ -1368,11 +1661,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     try {
       await usersApi.changePassword(userId, clean);
-      setUsers(prev => {
-        const next = prev.map(u => (u.id === userId ? { ...u, password: clean } : u));
-        storage.saveUsers(next);
-        return next;
-      });
       addToast('Password Saved', 'User password credentials updated successfully.', 'success');
       return true;
     } catch (err) {
@@ -1399,65 +1687,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [addToast]);
 
-  const switchUser = useCallback(async (userId: string) => {
-    activeUserIdRef.current = userId;
-    setCurrentUserId(userId);
-    storage.saveCurrentUserId(userId);
-    setNotifications([]);
-    storage.saveNotifications([]);
+  const switchUser = useCallback(async (userId: string, password: string): Promise<boolean> => {
+    const sessionToken = tokenStorage.getToken();
     const target = users.find(u => u.id === userId);
-    addToast('Switched User', `Now acting as ${target?.name || 'User'} (${target?.role})`, 'info');
-
-    // Authenticate with backend for the switched user to receive user-scoped notifications
-    const seedUser = INITIAL_USERS.find(u => u.id === userId);
-    const password = target?.password || seedUser?.password;
-    const email = target?.email || seedUser?.email;
-
-    if (email && password) {
-      try {
-        const loginRes = await authApi.login(email, password);
-        if (loginRes?.accessToken) {
-          tokenStorage.setToken(loginRes.accessToken);
-          storage.saveAuthSession({ isAuthenticated: true, userId });
-        }
-      } catch (err) {
-        console.warn('[AppContext] Failed to authenticate switched user session:', err);
-      }
-    }
+    if (!sessionToken || !target || !password || activeUserIdRef.current === userId) return false;
 
     try {
-      setIsNotificationsLoading(true);
-      const dbNotifs = await notificationsApi.getNotifications();
-      if (activeUserIdRef.current === userId) {
-        const safeNotifs = Array.isArray(dbNotifs) ? dbNotifs : [];
-        setNotifications(safeNotifs);
-        storage.saveNotifications(safeNotifs);
+      const loginRes = await authApi.login(target.email, password);
+      if (tokenStorage.getToken() !== sessionToken) return false;
+      if (!loginRes?.accessToken || loginRes.user?.id !== userId) {
+        throw new Error('The server did not authenticate the selected account.');
       }
+      tokenStorage.setToken(loginRes.accessToken);
+      applySessionUser(loginRes.user);
+      setNotifications([]);
+      storage.saveNotifications([]);
+      setSavedFilters([]);
+      storage.saveSavedFilters([]);
+      await hydrateWorkspaceData(userId);
+      if (tokenStorage.getToken() !== loginRes.accessToken) return false;
+      addToast('Switched User', `Now acting as ${loginRes.user.name} (${loginRes.user.role})`, 'info');
+      return true;
     } catch (err) {
-      console.error('[AppContext] Failed to load notifications for switched user:', err);
-    } finally {
-      setIsNotificationsLoading(false);
+      addToast('Account Switch Failed', err instanceof Error ? err.message : 'Could not authenticate the selected account.', 'error');
+      return false;
     }
-  }, [users, addToast]);
-
-  const setCurrentUser = useCallback((user: User) => {
-    switchUser(user.id);
-  }, [switchUser]);
-
+  }, [users, addToast, applySessionUser, hydrateWorkspaceData]);
   // Authentication: Login & Logout via NestJS backend
   const login = useCallback(
     async (userIdOrEmail: string, passwordInput: string): Promise<{ success: boolean; error?: string }> => {
       try {
         const response = await authApi.login(userIdOrEmail, passwordInput);
-        if (response && response.accessToken && response.user) {
-          activeUserIdRef.current = response.user.id;
+        if (response && response.accessToken && response.user?.id) {
           tokenStorage.setToken(response.accessToken);
-          setCurrentUserId(response.user.id);
-          storage.saveCurrentUserId(response.user.id);
-          storage.saveAuthSession({ isAuthenticated: true, userId: response.user.id });
+          applySessionUser(response.user);
           setIsAuthenticated(true);
 
           await hydrateWorkspaceData(response.user.id);
+          if (tokenStorage.getToken() !== response.accessToken) return { success: false };
 
           addToast('Access Granted', `Welcome to Inbox Ticketing, ${response.user.name}!`, 'success');
           return { success: true };
@@ -1468,22 +1735,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: errorMsg };
       }
     },
-    [addToast, hydrateWorkspaceData],
+    [addToast, applySessionUser, hydrateWorkspaceData],
   );
 
   const logout = useCallback(async () => {
+    const request = authApi.logout();
+    activeUserIdRef.current = null;
+    tokenStorage.clearToken();
+    storage.clearAuthSession();
+    setSessionUser(null);
+    setIsUsersLoading(false);
+    setIsNotificationsLoading(false);
+    setNotifications([]);
+    storage.saveNotifications([]);
+    setSavedFilters([]);
+    storage.saveSavedFilters([]);
+    setIsAuthenticated(false);
+    addToast('Signed Out', 'You have been logged out of your session.', 'info');
     try {
-      await authApi.logout();
+      await request;
     } catch {
-      // Proceed even if network request fails
-    } finally {
-      activeUserIdRef.current = null;
-      tokenStorage.clearToken();
-      storage.clearAuthSession();
-      setNotifications([]);
-      storage.saveNotifications([]);
-      setIsAuthenticated(false);
-      addToast('Signed Out', 'You have been logged out of your session.', 'info');
+      // The local session has already been cleared.
     }
   }, [addToast]);
 
@@ -1578,11 +1850,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (newSettings.slaSettings) {
       syncUnresolvedIssuesSla(newSettings.slaSettings);
     }
-    setSettings(prev => {
-      const next = { ...prev, ...newSettings };
-      storage.saveSettings(next);
-      return next;
-    });
+    // Permission policy takes effect only when the server accepts it.
+    const { rolePageAccess, ...localSettings } = newSettings;
+    if (Object.keys(localSettings).length > 0) {
+      setSettings(prev => {
+        const next = { ...prev, ...localSettings };
+        storage.saveSettings(next);
+        return next;
+      });
+    }
     try {
       const updated = await settingsApi.updateSettings(newSettings);
       if (updated && typeof updated === 'object') {
@@ -1593,20 +1869,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             // Ignore storage access failures
           }
         }
-        let mergedResult: Settings | null = null;
-        setSettings(prev => {
-          const merged = { ...prev, ...updated, ...(newSettings.theme ? { theme: updated.theme || newSettings.theme } : {}) };
-          storage.saveSettings(merged);
-          mergedResult = merged;
-          return merged;
-        });
+        const merged = {
+          ...settingsRef.current,
+          ...updated,
+          ...(newSettings.theme ? { theme: updated.theme || newSettings.theme } : {}),
+        };
+        settingsRef.current = merged;
+        setSettings(merged);
+        storage.saveSettings(merged);
         if (updated.slaSettings) {
           syncUnresolvedIssuesSla(updated.slaSettings);
         }
         if (updated.theme === 'dark' || updated.theme === 'light' || updated.theme === 'system') {
           setTheme(resolveThemeValue(updated.theme));
         }
-        return mergedResult || updated;
+        return merged;
       }
     } catch (err) {
       console.warn('[AppContext] Backend updateSettings error, persisted locally:', err);
@@ -1793,7 +2070,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateUser,
     deleteUser,
     switchUser,
-    setCurrentUser,
     setTheme: setThemeExplicit,
     markNotificationRead,
     markAllNotificationsRead,
@@ -1864,7 +2140,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateUser,
     deleteUser,
     switchUser,
-    setCurrentUser,
     setThemeExplicit,
     markNotificationRead,
     markAllNotificationsRead,

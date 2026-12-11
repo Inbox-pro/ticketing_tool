@@ -3,9 +3,12 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ProfilePage } from './ProfilePage';
 import { usersApi } from '../services/api';
+import type { SupportLevel } from '../types';
 
 const mockUpdateUser = vi.fn();
 const mockAddToast = vi.fn();
+let supportLevels: SupportLevel[];
+let role: string;
 
 vi.mock('../context/AppContext', () => ({
   useApp: () => ({
@@ -13,9 +16,9 @@ vi.mock('../context/AppContext', () => ({
       id: 'u1',
       name: 'Tejas Admin',
       email: 'tejas@inbox.io',
-      role: 'Admin',
+      role,
       avatar: '',
-      supportLevels: ['L1', 'L2'],
+      supportLevels,
       department: 'Engineering',
       timezone: 'UTC',
       status: 'Active',
@@ -41,6 +44,33 @@ vi.mock('../context/AppContext', () => ({
 describe('ProfilePage', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    mockUpdateUser.mockReset().mockResolvedValue({});
+    supportLevels = ['L1', 'L2'];
+    role = 'Admin';
+  });
+
+  it('sends only the name when an Admin with no tiers edits their name', () => {
+    supportLevels = [];
+    render(<ProfilePage />);
+
+    fireEvent.change(screen.getByDisplayValue('Tejas Admin'), { target: { value: 'Tejas Updated' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Profile' }));
+
+    expect(mockUpdateUser).toHaveBeenCalledWith('u1', { name: 'Tejas Updated' });
+  });
+
+  it('keeps the role and assigned tiers read-only for a Support Agent', () => {
+    supportLevels = ['L1'];
+    role = 'Support Agent';
+    render(<ProfilePage />);
+
+    expect(screen.getByDisplayValue('Support Agent')).toHaveProperty('readOnly', true);
+    expect(screen.getByRole('button', { name: 'L3 Support Tier' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: 'L3 Support Tier' }));
+    fireEvent.change(screen.getByDisplayValue('Tejas Admin'), { target: { value: 'Updated Agent' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Profile' }));
+
+    expect(mockUpdateUser).toHaveBeenCalledWith('u1', { name: 'Updated Agent' });
   });
 
   it('updates profile and validates/submits password change', async () => {

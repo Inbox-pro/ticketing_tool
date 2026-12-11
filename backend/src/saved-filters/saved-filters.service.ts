@@ -49,7 +49,7 @@ export class SavedFiltersService {
       throw new NotFoundException(`Saved filter with ID "${id}" not found.`);
     }
 
-    if (filter.userId && filter.userId !== userId) {
+    if (filter.userId !== userId) {
       throw new ForbiddenException('You do not have permission to access this saved filter.');
     }
 

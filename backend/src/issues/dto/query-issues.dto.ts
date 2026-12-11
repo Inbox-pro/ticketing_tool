@@ -96,7 +96,22 @@ export class QueryIssuesDto {
   @IsOptional()
   limit?: number = 50;
 
-  @IsString()
+  @IsIn(['true', 'false'])
+  @IsOptional()
+  includeTotal?: 'true' | 'false';
+
+  @IsIn([
+    'id',
+    'title',
+    'type',
+    'status',
+    'priority',
+    'supportLevel',
+    'createdDate',
+    'updatedDate',
+    'dueDate',
+    'storyPoints',
+  ])
   @IsOptional()
   sortBy?: string = 'createdDate';
 

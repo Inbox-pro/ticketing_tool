@@ -18,7 +18,7 @@ import {
   Loader2
 } from 'lucide-react';
 import { exportAllDataAsJSON, importDataFromJSON, resetAllDataToSeed } from '../services/storage';
-import { systemApi } from '../services/api';
+import { systemApi, tokenStorage } from '../services/api';
 import { ConfirmModal } from '../components/common/ConfirmModal';
 import { InboxLogo } from '../components/common/InboxLogo';
 
@@ -154,18 +154,30 @@ export const SettingsPage: React.FC = () => {
 
   const handleResetData = async () => {
     setIsResetting(true);
+    const hasToken = Boolean(tokenStorage.getToken());
     try {
       await systemApi.resetFactory();
+      resetAllDataToSeed();
+      window.location.reload();
     } catch (err) {
-      console.warn('[SettingsPage] Backend resetFactory failed, attempting resetSettings:', err);
+      if (hasToken) {
+        console.warn('[SettingsPage] Backend resetFactory failed:', err);
+        addToast(
+          'Reset Failed',
+          err instanceof Error ? err.message : 'Unable to reset workspace database.',
+          'error',
+        );
+        setIsResetting(false);
+        return;
+      }
       try {
         await resetSettings();
       } catch {
-        // Fallback to local reset
+        // Offline demo fallback
       }
+      resetAllDataToSeed();
+      window.location.reload();
     }
-    resetAllDataToSeed();
-    window.location.reload();
   };
 
   return (

@@ -5,6 +5,7 @@ import {
   IsDateString,
   Matches,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { EpicStatus } from '@prisma/client';
@@ -40,7 +41,8 @@ export class UpdateEpicDto {
   })
   status?: EpicStatus;
 
+  @ValidateIf((_o, value) => value !== null && value !== '')
   @IsDateString({}, { message: 'Due date must be a valid ISO-8601 date string' })
   @IsOptional()
-  dueDate?: string;
+  dueDate?: string | null;
 }

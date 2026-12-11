@@ -108,10 +108,15 @@ export class SecurityMiddleware implements NestMiddleware {
     }
 
     if (record.count > maxRequests) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((record.resetTime - now) / 1000));
+      if (typeof res.setHeader === 'function') {
+        res.setHeader('Retry-After', String(retryAfterSeconds));
+      }
       res.status(429).json({
         statusCode: 429,
         error: 'Too Many Requests',
         message: 'Rate limit exceeded. Please try again later.',
+        retryAfterSeconds,
       });
       return;
     }

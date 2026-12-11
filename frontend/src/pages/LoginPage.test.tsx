@@ -33,9 +33,13 @@ describe('LoginPage', () => {
       </MemoryRouter>,
     );
 
-    const emailInput = container.querySelector('input[type="email"]') as HTMLInputElement;
+    const emailInput = screen.getByRole('textbox', { name: 'Work email or user ID' }) as HTMLInputElement;
     const pwdInput = container.querySelector('input[type="password"]') as HTMLInputElement;
     const form = emailInput.closest('form')!;
+
+    expect(emailInput.value).toBe('');
+    expect(pwdInput.value).toBe('');
+    expect(screen.queryByText('Quick Demo Accounts')).toBeNull();
 
     mockLogin.mockResolvedValueOnce({ success: false, error: 'Invalid credentials' });
     fireEvent.change(emailInput, { target: { value: 'tejas@inbox.GoldMine.io' } });
@@ -46,19 +50,14 @@ describe('LoginPage', () => {
       expect(screen.getByText('Invalid credentials')).toBeTruthy();
     });
 
-    // Test empty email / password validation plus quick demo fill buttons and user dropdown selector
     fireEvent.change(emailInput, { target: { value: '' } });
     fireEvent.submit(form);
     expect(screen.getByText(/Please enter your email/i)).toBeTruthy();
 
-    fireEvent.click(screen.getByText(/Rahul \(Support L1\)/i));
-    expect(emailInput.value).toBe('rahul.s@inbox.GoldMine.io');
-    fireEvent.click(screen.getByText(/Tejas \(Admin\)/i));
-    expect(emailInput.value).toBe('tejas@inbox.GoldMine.io');
-
-    const userSelect = container.querySelector('select') as HTMLSelectElement;
-    fireEvent.change(userSelect, { target: { value: 'user-1' } });
-
+    fireEvent.change(emailInput, { target: { value: 'tejas@inbox.GoldMine.io' } });
+    fireEvent.change(pwdInput, { target: { value: '' } });
+    fireEvent.submit(form);
+    expect(screen.getByText(/Please enter your password/i)).toBeTruthy();
     mockLogin.mockResolvedValueOnce({ success: true });
     const toggleBtn = pwdInput.parentElement?.querySelector('button[type="button"]') as HTMLButtonElement;
     fireEvent.click(toggleBtn);
@@ -70,5 +69,22 @@ describe('LoginPage', () => {
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith('/', { replace: true });
     });
+  });
+
+  it('accepts a user ID and restores the full requested location', async () => {
+    const from = { pathname: '/team', search: '?q=support', hash: '#members' };
+    mockLogin.mockResolvedValueOnce({ success: true });
+    const { container } = render(
+      <MemoryRouter initialEntries={[{ pathname: '/login', state: { from } }]}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+    const identifier = screen.getByRole('textbox', { name: 'Work email or user ID' });
+    fireEvent.change(identifier, { target: { value: 'user-test' } });
+    fireEvent.change(container.querySelector('input[type="password"]')!, { target: { value: 'fixture-only' } });
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+
+    await waitFor(() => expect(mockLogin).toHaveBeenCalledWith('user-test', 'fixture-only'));
+    expect(mockNavigate).toHaveBeenCalledWith(from, { replace: true });
   });
 });

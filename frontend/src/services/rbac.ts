@@ -5,6 +5,7 @@ export type AppPageId =
   | 'issues'
   | 'board'
   | 'backlog'
+  | 'epics'
   | 'support'
   | 'reports'
   | 'projects'
@@ -70,6 +71,15 @@ export const PAGE_DEFINITIONS: PagePermissionDefinition[] = [
     category: 'Workspace',
     description: 'Sprint planning workspace, backlog refinement, story point estimations, and sprint ceremonies.',
     iconName: 'ListOrdered',
+    defaultRoles: ['Admin', 'Project Manager', 'Engineer', 'Technical', 'Developer', 'QA'],
+  },
+  {
+    id: 'epics',
+    label: 'Epics & Roadmap',
+    path: '/epics',
+    category: 'Workspace',
+    description: 'Cross-project epic tracking, roadmap delivery progress, and issue associations.',
+    iconName: 'Zap',
     defaultRoles: ['Admin', 'Project Manager', 'Engineer', 'Technical', 'Developer', 'QA'],
   },
   {

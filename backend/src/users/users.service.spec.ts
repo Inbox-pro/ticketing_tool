@@ -1,8 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UsersService } from './users.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
-import { UserRole, UserStatus } from '@prisma/client';
+import { NotFoundException, ForbiddenException, BadRequestException, ValidationPipe } from '@nestjs/common';
+import { SupportLevel, UserRole, UserStatus } from '@prisma/client';
+import { UpdateUserDto } from './dto/update-user.dto';
 import * as bcrypt from 'bcrypt';
 
 jest.mock('bcrypt');
@@ -44,7 +45,8 @@ describe('UsersService', () => {
       comment: {
         count: jest.fn().mockResolvedValue(0),
       },
-      $transaction: jest.fn(),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $transaction: jest.fn(async (arg: any) => (typeof arg === 'function' ? arg(prisma) : arg)),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -118,13 +120,52 @@ describe('UsersService', () => {
   });
 
   describe('update', () => {
+    const validatePatch = (body: Partial<UpdateUserDto>) =>
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })
+        .transform(body, { type: 'body', metatype: UpdateUserDto });
+
+    it('updates only the name for an Admin who has no support tiers', async () => {
+      const admin = { ...mockSafeUser, role: UserRole.Admin, supportLevels: [] };
+      prisma.user.findUnique.mockResolvedValueOnce(admin);
+      prisma.user.update.mockResolvedValueOnce({ ...admin, name: 'Updated Admin' });
+
+      const patch = await validatePatch({ name: 'Updated Admin' });
+      const result = await service.update(admin.id, patch, { id: admin.id, role: admin.role });
+
+      expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: { name: 'Updated Admin' },
+      }));
+      expect(result.supportLevels).toEqual([]);
+    });
+
+    it.each([
+      [UserRole.Support_Agent, SupportLevel.L1],
+      [UserRole.Technical, SupportLevel.L2],
+      [UserRole.Engineer, SupportLevel.L3],
+    ])('does not allow a %s to remove their only required tier', async (role, tier) => {
+      const user = { ...mockSafeUser, role, supportLevels: [tier] };
+      prisma.user.findUnique.mockResolvedValueOnce(user);
+      prisma.user.update.mockResolvedValueOnce({ ...user, name: 'Updated Support User' });
+      const update = async (body: Partial<UpdateUserDto>) =>
+        service.update(user.id, await validatePatch(body), { id: user.id, role });
+
+      await expect(update({ supportLevels: [] })).rejects.toThrow(BadRequestException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+
+      const result = await update({ name: 'Updated Support User' });
+      expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: { name: 'Updated Support User' },
+      }));
+      expect(result.supportLevels).toEqual([tier]);
+    });
+
     it('should allow Admin/PM to update profile fields and roles, and throw NotFoundException if missing', async () => {
       prisma.user.findUnique.mockResolvedValueOnce(null);
       await expect(
         service.update('missing', { name: 'X' }, { id: 'admin', role: UserRole.Admin }),
       ).rejects.toThrow(NotFoundException);
 
-      prisma.user.findUnique.mockResolvedValueOnce(mockSafeUser);
+      prisma.user.findUnique.mockResolvedValueOnce({ ...mockSafeUser, role: UserRole.Developer });
       prisma.user.update.mockResolvedValueOnce({ ...mockSafeUser, name: 'Updated Name', role: UserRole.Developer });
 
       const result = await service.update(
@@ -159,6 +200,39 @@ describe('UsersService', () => {
       await expect(
         service.update('user-1', { role: UserRole.Developer }, { id: 'user-1', role: UserRole.Viewer }),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('prevents a Project Manager from editing an Admin account', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce({ ...mockSafeUser, role: UserRole.Admin });
+
+      await expect(service.update(
+        'user-1',
+        { email: 'changed@example.test' },
+        { id: 'manager', role: UserRole.Project_Manager },
+      )).rejects.toThrow(ForbiddenException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('prevents an ordinary user from changing their own assigned support tiers', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce({ ...mockSafeUser, role: UserRole.Support_Agent });
+
+      await expect(service.update(
+        'user-1',
+        { supportLevels: ['L3'] },
+        { id: 'user-1', role: UserRole.Support_Agent },
+      )).rejects.toThrow(ForbiddenException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('prevents demoting the last remaining Admin account inside an advisory-locked transaction', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce({ ...mockSafeUser, id: 'admin-1', role: UserRole.Admin });
+      prisma.user.count.mockResolvedValueOnce(1);
+
+      await expect(
+        service.update('admin-1', { role: UserRole.Viewer }, { id: 'admin-1', role: UserRole.Admin }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.$executeRaw).toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
   });
 

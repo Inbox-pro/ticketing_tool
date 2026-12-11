@@ -7,12 +7,14 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  ForbiddenException,
 } from '@nestjs/common';
 import { SettingsService } from './settings.service.js';
 import { UpdateSettingsDto } from './dto/update-settings.dto.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { UserRole } from '@prisma/client';
 
 @Controller('settings')
@@ -38,7 +40,10 @@ export class SettingsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.Admin, UserRole.Project_Manager)
   @HttpCode(HttpStatus.OK)
-  async updateSettings(@Body() dto: UpdateSettingsDto) {
+  async updateSettings(@Body() dto: UpdateSettingsDto, @CurrentUser() actor: { role: UserRole }) {
+    if (dto.rolePageAccess !== undefined && actor.role !== UserRole.Admin) {
+      throw new ForbiddenException('Only an Admin can update role page access.');
+    }
     return this.settingsService.updateSettings(dto);
   }
 
@@ -50,8 +55,8 @@ export class SettingsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.Admin, UserRole.Project_Manager)
   @HttpCode(HttpStatus.OK)
-  async resetSettings() {
-    return this.settingsService.resetSettings();
+  async resetSettings(@CurrentUser() actor: { role: UserRole }) {
+    return this.settingsService.resetSettings({ preserveRolePageAccess: actor.role !== UserRole.Admin });
   }
 }
 

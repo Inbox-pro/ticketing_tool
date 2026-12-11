@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   Plus, 
   Search, 
@@ -34,9 +34,39 @@ const COLUMNS: { id: IssueStatus; title: string; color: string }[] = [
 export const KanbanBoard: React.FC = () => {
   const { issues, projects, users, sprints, currentUser, updateIssue } = useApp();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const urlProjectParam = searchParams.get('project') || searchParams.get('projectId') || '';
+  const resolveProjectParam = React.useCallback(
+    (param: string) => {
+      if (!param || param.toUpperCase() === 'ALL') return 'ALL';
+      const matched = projects.find(p => p.id === param || p.key === param);
+      return matched ? matched.id : param;
+    },
+    [projects],
+  );
 
   // Filter state
-  const [selectedProjectId, setSelectedProjectId] = useState<string>('ALL');
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(() =>
+    resolveProjectParam(urlProjectParam),
+  );
+
+  React.useEffect(() => {
+    setSelectedProjectId(resolveProjectParam(urlProjectParam));
+  }, [urlProjectParam, resolveProjectParam]);
+
+  const handleProjectChange = (nextProjectId: string) => {
+    setSelectedProjectId(nextProjectId);
+    setSelectedSprintId('ALL');
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('projectId');
+    if (nextProjectId === 'ALL') {
+      nextParams.delete('project');
+    } else {
+      nextParams.set('project', nextProjectId);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
   const [selectedSprintId, setSelectedSprintId] = useState<string>('ALL');
   const [selectedSupportLevel, setSelectedSupportLevel] = useState<string>('ALL');
   const [selectedAssignee, setSelectedAssignee] = useState<string>('ALL');
@@ -98,7 +128,7 @@ export const KanbanBoard: React.FC = () => {
       }
       return true;
     });
-  }, [issues, selectedProjectId, selectedSprintId, selectedSupportLevel, selectedAssignee, searchQuery, currentUser.id]);
+  }, [issues, serverBoardIssues, selectedProjectId, selectedSprintId, selectedSupportLevel, selectedAssignee, searchQuery, currentUser.id]);
 
   // Drag and drop handlers
   const handleDragStart = (e: React.DragEvent, id: string) => {
@@ -110,20 +140,26 @@ export const KanbanBoard: React.FC = () => {
     e.preventDefault();
   };
 
-  const handleDropOnColumn = (e: React.DragEvent, targetStatus: IssueStatus) => {
+  const handleDropOnColumn = async (e: React.DragEvent, targetStatus: IssueStatus) => {
     e.preventDefault();
     const issueId = e.dataTransfer.getData('text/plain') || draggedIssueId;
-    if (issueId) {
-      setServerBoardIssues(prev =>
-        prev ? prev.map(i => (i.id === issueId ? { ...i, status: targetStatus } : i)) : prev,
-      );
-      updateIssue(issueId, { status: targetStatus });
-      kanbanApi.updateStatus(issueId, targetStatus).catch(err => {
-        console.warn('[KanbanBoard] Backend status transition warning:', err);
-      });
-    }
     setDraggedIssueId(null);
+    if (!issueId) return;
+    await moveIssueToColumn(issueId, targetStatus);
   };
+
+  const moveIssueToColumn = async (issueId: string, targetStatus: IssueStatus) => {
+    const previousBoardIssues = serverBoardIssues;
+    setServerBoardIssues(prev =>
+      prev ? prev.map(i => (i.id === issueId ? { ...i, status: targetStatus } : i)) : prev,
+    );
+    const saved = await updateIssue(issueId, { status: targetStatus });
+    if (saved === false) {
+      setServerBoardIssues(previousBoardIssues);
+    }
+  };
+
+  const canModifyBoard = currentUser.role !== 'Viewer';
 
   const projectSprints = selectedProjectId !== 'ALL'
     ? sprints.filter(s => s.projectId === selectedProjectId)
@@ -147,16 +183,18 @@ export const KanbanBoard: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => {
-            setCreateDefaultStatus('To Do');
-            setIsCreateOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
-        >
-          <Plus size={15} className="stroke-[2.5]" />
-          <span>Create Issue</span>
-        </button>
+        {canModifyBoard && (
+          <button
+            onClick={() => {
+              setCreateDefaultStatus('To Do');
+              setIsCreateOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
+          >
+            <Plus size={15} className="stroke-[2.5]" />
+            <span>Create Issue</span>
+          </button>
+        )}
       </div>
 
       {/* Board Controls / Filters */}
@@ -177,7 +215,8 @@ export const KanbanBoard: React.FC = () => {
           {/* Project */}
           <select
             value={selectedProjectId}
-            onChange={e => setSelectedProjectId(e.target.value)}
+            onChange={e => handleProjectChange(e.target.value)}
+            aria-label="Filter board by project"
             className="text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 px-2.5 py-1.5 focus:outline-none"
           >
             <option value="ALL">All Projects</option>
@@ -190,6 +229,7 @@ export const KanbanBoard: React.FC = () => {
           <select
             value={selectedSprintId}
             onChange={e => setSelectedSprintId(e.target.value)}
+            aria-label="Filter board by sprint"
             className="text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 px-2.5 py-1.5 focus:outline-none"
           >
             <option value="ALL">All Sprints</option>
@@ -203,6 +243,7 @@ export const KanbanBoard: React.FC = () => {
           <select
             value={selectedSupportLevel}
             onChange={e => setSelectedSupportLevel(e.target.value)}
+            aria-label="Filter board by support tier"
             className="text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 px-2.5 py-1.5 focus:outline-none"
           >
             <option value="ALL">All Support Tiers</option>
@@ -215,6 +256,7 @@ export const KanbanBoard: React.FC = () => {
           <select
             value={selectedAssignee}
             onChange={e => setSelectedAssignee(e.target.value)}
+            aria-label="Filter board by member"
             className="text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 px-2.5 py-1.5 focus:outline-none"
           >
             <option value="ALL">All Members</option>
@@ -239,8 +281,8 @@ export const KanbanBoard: React.FC = () => {
         </button>
       </div>
 
-      {/* Board Columns Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3 items-start">
+      {/* Board Columns Track (horizontal scroll preserves crisp readable card widths at all viewports) */}
+      <div className="flex flex-col sm:flex-row sm:overflow-x-auto pb-4 gap-3 items-stretch">
         {COLUMNS.map(col => {
           // Issues in this status (or map Open to To Do for display simplicity)
           const colIssues = filteredIssues.filter(i => {
@@ -255,7 +297,7 @@ export const KanbanBoard: React.FC = () => {
               key={col.id}
               onDragOver={handleDragOver}
               onDrop={e => handleDropOnColumn(e, col.id)}
-              className="bg-zinc-100/70 dark:bg-zinc-900/60 rounded-xl p-3 border border-zinc-200/70 dark:border-zinc-800/80 min-h-[550px] flex flex-col justify-between"
+              className="w-full sm:w-[270px] shrink-0 bg-zinc-100/70 dark:bg-zinc-900/60 rounded-xl p-3 border border-zinc-200/70 dark:border-zinc-800/80 sm:min-h-[550px] flex flex-col justify-between"
             >
               <div>
                 {/* Column Header */}
@@ -309,9 +351,23 @@ export const KanbanBoard: React.FC = () => {
                           {issue.title}
                         </p>
 
-                        {/* SLA Bar */}
-                        <div className="mt-2.5">
+                        {/* SLA Bar & Keyboard Column Mover */}
+                        <div className="mt-2.5 flex items-center justify-between gap-2">
                           <SLABadge issue={issue} size="sm" showDetails={false} />
+                          {canModifyBoard && (
+                            <select
+                              value={col.id}
+                              onChange={e => moveIssueToColumn(issue.id, e.target.value as IssueStatus)}
+                              aria-label={`Change status for ${issue.id}`}
+                              className="text-[10px] rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 px-1.5 py-0.5 focus:outline-none focus:ring-1 focus:ring-blue-500 max-w-[96px]"
+                            >
+                              {COLUMNS.map(optionCol => (
+                                <option key={optionCol.id} value={optionCol.id}>
+                                  {optionCol.title}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </div>
 
                         {/* Footer: Priority, Points, Assignee */}
@@ -326,10 +382,11 @@ export const KanbanBoard: React.FC = () => {
                           </div>
 
                           <div className="flex items-center gap-1">
-                            {issue.supportLevel !== 'L3' && (
+                            {canModifyBoard && issue.supportLevel !== 'L3' && (
                               <button
                                 onClick={() => setEscalatingIssue(issue)}
-                                className="p-1 rounded text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 opacity-0 group-hover:opacity-100 transition"
+                                aria-label={`Escalate ticket ${issue.id}`}
+                                className="p-1 rounded text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition"
                                 title="Escalate ticket"
                               >
                                 <ArrowUpRight size={13} />
@@ -367,23 +424,29 @@ export const KanbanBoard: React.FC = () => {
               </div>
 
               {/* Quick Add Button */}
-              <button
-                onClick={() => {
-                  setCreateDefaultStatus(col.id);
-                  setIsCreateOpen(true);
-                }}
-                className="mt-3 w-full py-1.5 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 hover:border-zinc-400 text-xs font-medium flex items-center justify-center gap-1 transition"
-              >
-                <Plus size={13} />
-                <span>Add Card</span>
-              </button>
+              {canModifyBoard && (
+                <button
+                  onClick={() => {
+                    setCreateDefaultStatus(col.id);
+                    setIsCreateOpen(true);
+                  }}
+                  className="mt-3 w-full py-1.5 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 hover:border-zinc-400 text-xs font-medium flex items-center justify-center gap-1 transition"
+                >
+                  <Plus size={13} />
+                  <span>Add Card</span>
+                </button>
+              )}
             </div>
           );
         })}
       </div>
 
       {/* Modals */}
-      <CreateIssueModal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
+      <CreateIssueModal
+        isOpen={isCreateOpen}
+        defaultProjectId={selectedProjectId !== 'ALL' ? selectedProjectId : undefined}
+        onClose={() => setIsCreateOpen(false)}
+      />
       {escalatingIssue && (
         <EscalateModal
           isOpen={!!escalatingIssue}

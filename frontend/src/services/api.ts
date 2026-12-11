@@ -188,10 +188,15 @@ export function normalizeBackendUser(u: any): User {
 // ---------------------------------------------------------------------------
 
 export const usersApi = {
-  /** GET /api/users - fetch all users (up to 200 per page for the UI list) */
+  /** GET /api/users - fetch every page for the directory and account selector. */
   listUsers: async (): Promise<User[]> => {
     const response = await apiRequest<PaginatedUsersResponse>('/users?limit=200');
-    return response.data.map(normalizeBackendUser);
+    const users = new Map(response.data.map(user => [user.id, normalizeBackendUser(user)]));
+    for (let page = 2; page <= response.totalPages; page++) {
+      const next = await apiRequest<PaginatedUsersResponse>(`/users?limit=200&page=${page}`);
+      for (const user of next.data) users.set(user.id, normalizeBackendUser(user));
+    }
+    return [...users.values()];
   },
 
   /** GET /api/users/:id */
@@ -573,6 +578,7 @@ export const issuesApi = {
     if (params?.assigneeId) query.append('assigneeId', params.assigneeId);
     if (params?.search) query.append('search', params.search);
     query.append('limit', String(params?.limit ?? 500));
+    if (params?.search?.trim()) query.append('includeTotal', 'false');
     const qs = query.toString() ? `?${query.toString()}` : '';
     const res = await apiRequest<any>(`/issues${qs}`);
     const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
@@ -917,6 +923,7 @@ export const searchApi = {
     projectId?: string;
     limit?: number;
     page?: number;
+    includeTotal?: boolean;
   }): Promise<SearchResponse> => {
     const query = new URLSearchParams();
     query.append('q', params.q);
@@ -924,6 +931,7 @@ export const searchApi = {
     if (params.projectId) query.append('projectId', params.projectId);
     if (params.limit) query.append('limit', String(params.limit));
     if (params.page) query.append('page', String(params.page));
+    if (params.includeTotal !== undefined) query.append('includeTotal', String(params.includeTotal));
     const res = await apiRequest<any>(`/search?${query.toString()}`);
     const payload = res?.data ?? res;
     const results = Array.isArray(payload?.results)

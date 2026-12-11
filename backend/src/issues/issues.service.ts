@@ -11,6 +11,15 @@ import { normalizeIssueStatus } from './status-mapper.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { AttachmentsService } from '../attachments/attachments.service.js';
 
+const SAFE_ISSUE_USER_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  avatar: true,
+  role: true,
+  supportLevels: true,
+} as const;
+
 @Injectable()
 export class IssuesService {
   constructor(
@@ -82,22 +91,6 @@ export class IssuesService {
       throw new NotFoundException(`Project with ID or Key '${dto.projectId}' not found.`);
     }
 
-    // Collision-proof sequential ID generation: find maximum numeric suffix for project
-    const existingIssues = await this.prisma.issue.findMany({
-      where: { projectId: project.id },
-      select: { id: true },
-    });
-    const prefix = `${project.key}-`;
-    let maxNum = 1000;
-    for (const item of existingIssues) {
-      if (item.id.startsWith(prefix)) {
-        const numPart = parseInt(item.id.slice(prefix.length), 10);
-        if (!isNaN(numPart) && numPart > maxNum) {
-          maxNum = numPart;
-        }
-      }
-    }
-    const nextId = `${project.key}-${maxNum + 1}`;
     const sla = (await this.getConfiguredTierSLA(dto.supportLevel)) ?? this.getSLAHours(dto.priority);
     const initialStatus = dto.status
       ? (normalizeIssueStatus(dto.status) ?? IssueStatus.Open)
@@ -113,58 +106,96 @@ export class IssuesService {
     let sprintId: string | null = null;
     if (dto.sprintId && dto.sprintId !== 'backlog') {
       const sprintExists = await this.prisma.sprint.findUnique({ where: { id: dto.sprintId } });
+      if (sprintExists && sprintExists.projectId !== project.id) {
+        throw new BadRequestException('The sprint must belong to the issue project.');
+      }
       if (sprintExists) sprintId = dto.sprintId;
     }
 
     let epicId: string | null = null;
     if (dto.epicId) {
       const epicExists = await this.prisma.epic.findUnique({ where: { id: dto.epicId } });
+      if (epicExists && epicExists.projectId !== project.id) {
+        throw new BadRequestException('The epic must belong to the issue project.');
+      }
       if (epicExists) epicId = dto.epicId;
     }
 
-    const createdIssue = await this.prisma.$transaction(async (tx) => {
-      const issue = await tx.issue.create({
-        data: {
-          id: nextId,
-          projectId: project.id,
-          reporterId,
-          title: dto.title,
-          description: dto.description ?? '',
-          type: dto.type,
-          status: initialStatus,
-          priority: dto.priority,
-          supportLevel: dto.supportLevel,
-          assigneeId,
-          sprintId,
-          epicId,
-          labels: dto.labels ?? [],
-          dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
-          storyPoints: dto.storyPoints,
-          estimatedTime: dto.estimatedTime,
-          remainingTime: dto.estimatedTime,
-          responseSLAHours: sla.response,
-          resolutionSLAHours: sla.resolution,
-        },
-        include: {
-          assignee: true,
-          project: true,
-          sprint: true,
-          epic: true,
-        },
-      });
+    // Collision-proof sequential ID generation with P2002 retry for concurrent creates
+    const prefix = `${project.key}-`;
+    let createdIssue: any;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        createdIssue = await this.prisma.$transaction(async (tx) => {
+          const existingIssues = await tx.issue.findMany({
+            where: { projectId: project.id },
+            select: { id: true },
+          });
+          let maxNum = 1000;
+          for (const item of existingIssues) {
+            if (item.id.startsWith(prefix)) {
+              const numPart = parseInt(item.id.slice(prefix.length), 10);
+              if (!isNaN(numPart) && numPart > maxNum) {
+                maxNum = numPart;
+              }
+            }
+          }
+          const nextId = `${project.key}-${maxNum + 1}`;
 
-      await tx.activityEvent.create({
-        data: {
-          issueId: issue.id,
-          projectId: project.id,
-          userId: reporterId,
-          action: 'created',
-          details: `Created issue ${issue.id} with priority ${issue.priority}`,
-        },
-      });
+          const issue = await tx.issue.create({
+            data: {
+              id: nextId,
+              projectId: project.id,
+              reporterId,
+              title: dto.title,
+              description: dto.description ?? '',
+              type: dto.type,
+              status: initialStatus,
+              priority: dto.priority,
+              supportLevel: dto.supportLevel,
+              assigneeId,
+              sprintId,
+              epicId,
+              labels: dto.labels ?? [],
+              dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+              storyPoints: dto.storyPoints,
+              estimatedTime: dto.estimatedTime,
+              remainingTime: dto.estimatedTime,
+              responseSLAHours: sla.response,
+              resolutionSLAHours: sla.resolution,
+              resolvedAt:
+                initialStatus === IssueStatus.Resolved || initialStatus === IssueStatus.Closed
+                  ? new Date()
+                  : null,
+            },
+            include: {
+              assignee: { select: SAFE_ISSUE_USER_SELECT },
+              project: true,
+              sprint: true,
+              epic: true,
+            },
+          });
 
-      return issue;
-    });
+          await tx.activityEvent.create({
+            data: {
+              issueId: issue.id,
+              projectId: project.id,
+              userId: reporterId,
+              action: 'created',
+              details: `Created issue ${issue.id} with priority ${issue.priority}`,
+            },
+          });
+
+          return issue;
+        });
+        break;
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002' && attempt < 4) {
+          continue;
+        }
+        throw error;
+      }
+    }
 
     if (createdIssue.assigneeId) {
       this.notificationsService.createNotification({
@@ -294,7 +325,7 @@ export class IssuesService {
           },
         },
       }),
-      this.prisma.issue.count({ where }),
+      query.includeTotal === 'false' ? undefined : this.prisma.issue.count({ where }),
     ]);
 
     return {
@@ -303,7 +334,7 @@ export class IssuesService {
         total,
         page,
         limit,
-        totalPages: Math.ceil(total / limit),
+        totalPages: total === undefined ? undefined : Math.ceil(total / limit),
       },
     };
   }
@@ -315,8 +346,8 @@ export class IssuesService {
     const issue = await this.prisma.issue.findUnique({
       where: { id },
       include: {
-        assignee: true,
-        reporter: true,
+        assignee: { select: SAFE_ISSUE_USER_SELECT },
+        reporter: { select: SAFE_ISSUE_USER_SELECT },
         project: true,
         sprint: true,
         epic: true,
@@ -361,7 +392,12 @@ export class IssuesService {
 
     if (dto.priority !== undefined) {
       data.priority = dto.priority;
-      const sla = this.getSLAHours(dto.priority);
+    }
+
+    if (dto.priority !== undefined || dto.supportLevel !== undefined) {
+      const effectiveLevel = dto.supportLevel ?? issue.supportLevel;
+      const effectivePriority = dto.priority ?? issue.priority;
+      const sla = (await this.getConfiguredTierSLA(effectiveLevel)) ?? this.getSLAHours(effectivePriority);
       data.responseSLAHours = sla.response;
       data.resolutionSLAHours = sla.resolution;
     }
@@ -400,6 +436,9 @@ export class IssuesService {
     if (dto.sprintId !== undefined) {
       if (dto.sprintId && dto.sprintId !== 'backlog') {
         const sprintExists = await this.prisma.sprint.findUnique({ where: { id: dto.sprintId } });
+        if (sprintExists && sprintExists.projectId !== issue.projectId) {
+          throw new BadRequestException('The sprint must belong to the issue project.');
+        }
         data.sprint = sprintExists ? { connect: { id: dto.sprintId } } : { disconnect: true };
       } else {
         data.sprint = { disconnect: true };
@@ -409,6 +448,9 @@ export class IssuesService {
     if (dto.epicId !== undefined) {
       if (dto.epicId) {
         const epicExists = await this.prisma.epic.findUnique({ where: { id: dto.epicId } });
+        if (epicExists && epicExists.projectId !== issue.projectId) {
+          throw new BadRequestException('The epic must belong to the issue project.');
+        }
         data.epic = epicExists ? { connect: { id: dto.epicId } } : { disconnect: true };
       } else {
         data.epic = { disconnect: true };
@@ -420,7 +462,7 @@ export class IssuesService {
         where: { id },
         data,
         include: {
-          assignee: true,
+          assignee: { select: SAFE_ISSUE_USER_SELECT },
           project: true,
           sprint: true,
           epic: true,
@@ -512,7 +554,7 @@ export class IssuesService {
         where: { id },
         data: updates,
         include: {
-          assignee: true,
+          assignee: { select: SAFE_ISSUE_USER_SELECT },
           project: true,
           sprint: true,
           epic: true,
@@ -566,7 +608,7 @@ export class IssuesService {
    * Atomically escalate support tier (L1 -> L2 -> L3) with audit log and internal note.
    */
   async escalate(id: string, dto: EscalateIssueDto, userId: string) {
-    const issue = await this.findOne(id);
+    const initialIssue = await this.findOne(id);
 
     const tierWeight: Record<SupportLevel, number> = {
       [SupportLevel.L1]: 1,
@@ -574,26 +616,41 @@ export class IssuesService {
       [SupportLevel.L3]: 3,
     };
 
-    if (tierWeight[dto.toLevel] <= tierWeight[issue.supportLevel]) {
+    if (tierWeight[dto.toLevel] <= tierWeight[initialIssue.supportLevel]) {
       throw new BadRequestException(
-        `Cannot escalate issue laterally or backwards from ${issue.supportLevel} to ${dto.toLevel}.`,
+        `Cannot escalate issue laterally or backwards from ${initialIssue.supportLevel} to ${dto.toLevel}.`,
       );
     }
 
-    let assignedToUserId = dto.assignedToUserId ?? issue.assigneeId;
-    if (assignedToUserId) {
-      const userExists = await this.prisma.user.findUnique({ where: { id: assignedToUserId } });
-      if (!userExists) assignedToUserId = null;
+    let requestedAssigneeId = dto.assignedToUserId;
+    if (requestedAssigneeId !== undefined && requestedAssigneeId !== null) {
+      const userExists = await this.prisma.user.findUnique({ where: { id: requestedAssigneeId } });
+      if (!userExists) requestedAssigneeId = null as any;
     }
 
     const targetTierSla = await this.getConfiguredTierSLA(dto.toLevel);
 
     const result = await this.prisma.$transaction(async (tx) => {
+      // Acquire row-level lock so concurrent escalations serialize and see updated supportLevel
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw`SELECT id FROM "Issue" WHERE id = ${id} FOR UPDATE`;
+      }
+
+      const lockedIssue = (await tx.issue.findUnique({ where: { id } })) || initialIssue;
+      if (tierWeight[dto.toLevel] <= tierWeight[lockedIssue.supportLevel]) {
+        throw new BadRequestException(
+          `Cannot escalate issue laterally or backwards from ${lockedIssue.supportLevel} to ${dto.toLevel}.`,
+        );
+      }
+
+      const assignedToUserId =
+        dto.assignedToUserId !== undefined ? requestedAssigneeId : lockedIssue.assigneeId;
+
       // 1. Create audit escalation record
       const escalationRecord = await tx.escalationRecord.create({
         data: {
           issueId: id,
-          fromLevel: issue.supportLevel,
+          fromLevel: lockedIssue.supportLevel,
           toLevel: dto.toLevel,
           reason: dto.reason,
           escalatedByUserId: userId,
@@ -607,7 +664,7 @@ export class IssuesService {
           issueId: id,
           authorId: userId,
           type: 'internal',
-          content: `[Internal Escalation Note] Escalated from ${issue.supportLevel} to ${dto.toLevel}.\nReason: ${dto.reason}`,
+          content: `[Internal Escalation Note] Escalated from ${lockedIssue.supportLevel} to ${dto.toLevel}.\nReason: ${dto.reason}`,
         },
       });
 
@@ -615,10 +672,10 @@ export class IssuesService {
       await tx.activityEvent.create({
         data: {
           issueId: id,
-          projectId: issue.projectId,
+          projectId: lockedIssue.projectId,
           userId,
           action: 'escalated',
-          details: `Escalated ${id} (${issue.supportLevel} -> ${dto.toLevel}): ${dto.reason}`,
+          details: `Escalated ${id} (${lockedIssue.supportLevel} -> ${dto.toLevel}): ${dto.reason}`,
         },
       });
 
@@ -637,7 +694,7 @@ export class IssuesService {
             : {}),
         },
         include: {
-          assignee: true,
+          assignee: { select: SAFE_ISSUE_USER_SELECT },
           project: true,
           sprint: true,
           epic: true,
@@ -651,7 +708,7 @@ export class IssuesService {
     });
 
     // Notify assigned engineer or previous assignee
-    const escalateTarget = assignedToUserId || issue.assigneeId || issue.reporterId;
+    const escalateTarget = result.assigneeId || initialIssue.assigneeId || initialIssue.reporterId;
     if (escalateTarget && escalateTarget !== userId) {
       try {
         await this.notificationsService.createNotification({
@@ -675,13 +732,14 @@ export class IssuesService {
    */
   async addComment(issueId: string, dto: CreateCommentDto, authorId: string) {
     const issue = await this.findOne(issueId);
+    const commentType = dto.type || 'public';
 
     const comment = await this.prisma.comment.create({
       data: {
         issueId,
         authorId,
         content: dto.content,
-        type: dto.type || 'public',
+        type: commentType,
       },
       include: {
         author: {
@@ -690,10 +748,24 @@ export class IssuesService {
             name: true,
             email: true,
             avatar: true,
+            role: true,
           },
         },
       },
     });
+
+    // Record firstRespondedAt in PostgreSQL on the first public staff response
+    if (
+      commentType === 'public' &&
+      !issue.firstRespondedAt &&
+      (comment as any).author?.role !== 'Viewer' &&
+      this.prisma.issue?.updateMany
+    ) {
+      await this.prisma.issue.updateMany({
+        where: { id: issueId, firstRespondedAt: null },
+        data: { firstRespondedAt: new Date() },
+      });
+    }
 
     try {
       await this.prisma.activityEvent.create({
@@ -754,9 +826,10 @@ export class IssuesService {
   /**
    * Edit an existing comment.
    */
-  async editComment(commentId: string, content: string, userId: string, userRole?: string) {
+  async editComment(issueId: string, commentId: string, content: string, userId: string, userRole?: string) {
+    const where = { id: commentId, issueId };
     const comment = await this.prisma.comment.findUnique({
-      where: { id: commentId },
+      where,
     });
     if (!comment) {
       throw new NotFoundException(`Comment with ID '${commentId}' not found.`);
@@ -767,7 +840,7 @@ export class IssuesService {
     }
 
     return this.prisma.comment.update({
-      where: { id: commentId },
+      where,
       data: { content },
       include: {
         author: {
@@ -785,9 +858,10 @@ export class IssuesService {
   /**
    * Delete an existing comment.
    */
-  async deleteComment(commentId: string, userId: string, userRole?: string) {
+  async deleteComment(issueId: string, commentId: string, userId: string, userRole?: string) {
+    const where = { id: commentId, issueId };
     const comment = await this.prisma.comment.findUnique({
-      where: { id: commentId },
+      where,
     });
     if (!comment) {
       throw new NotFoundException(`Comment with ID '${commentId}' not found.`);
@@ -798,7 +872,7 @@ export class IssuesService {
     }
 
     await this.prisma.comment.delete({
-      where: { id: commentId },
+      where,
     });
 
     return { success: true, deletedId: commentId, message: 'Comment successfully deleted.' };
@@ -809,16 +883,17 @@ export class IssuesService {
    */
   async remove(id: string) {
     await this.findOne(id);
-    if (this.attachmentsService && this.prisma.attachment?.findMany) {
-      const attachments = await this.prisma.attachment.findMany({
-        where: { issueId: id },
-        select: { id: true, filename: true },
-      });
-      if (attachments.length > 0) {
-        await this.attachmentsService.deleteFilesForIssue(attachments);
-      }
-    }
+    const attachments =
+      this.attachmentsService && this.prisma.attachment?.findMany
+        ? await this.prisma.attachment.findMany({
+            where: { issueId: id },
+            select: { id: true, filename: true },
+          })
+        : [];
     await this.prisma.issue.delete({ where: { id } });
+    if (this.attachmentsService && attachments.length > 0) {
+      await this.attachmentsService.deleteFilesForIssue(attachments);
+    }
     return { success: true, deletedId: id, message: `Issue ${id} has been successfully removed.` };
   }
 }

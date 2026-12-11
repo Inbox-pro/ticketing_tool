@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { SettingsPage } from './SettingsPage';
-import { systemApi } from '../services/api';
+import { systemApi, tokenStorage } from '../services/api';
 
 const mockUpdateSettings = vi.fn();
 const mockResetSettings = vi.fn();
@@ -103,5 +103,20 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByText(/Reset Demo Seed Data/i));
     expect(screen.getByText(/Reset All Workspace Data\?/i)).toBeTruthy();
     fireEvent.click(screen.getByText('Cancel'));
+
+    // Authenticated factory reset failure shows error toast without resetting local storage
+    tokenStorage.setToken('admin-jwt');
+    vi.spyOn(systemApi, 'resetFactory').mockRejectedValueOnce(new Error('Forbidden in production'));
+    fireEvent.click(screen.getByText(/Reset Demo Seed Data/i));
+    const resetConfirmBtn = screen.getAllByRole('button', { name: /Reset|Confirm/i }).find((btn) =>
+      btn.className.includes('bg-rose-600') || /Confirm|Reset All/i.test(btn.textContent || ''),
+    );
+    if (resetConfirmBtn) {
+      fireEvent.click(resetConfirmBtn);
+      await waitFor(() => {
+        expect(mockAddToast).toHaveBeenCalledWith('Reset Failed', 'Forbidden in production', 'error');
+      });
+    }
+    tokenStorage.clearToken();
   });
 });

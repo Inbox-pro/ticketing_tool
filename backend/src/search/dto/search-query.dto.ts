@@ -5,6 +5,7 @@ import {
   Min,
   Max,
   IsEnum,
+  IsIn,
   MaxLength,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
@@ -20,6 +21,10 @@ export enum SearchEntityType {
 }
 
 export class SearchQueryDto {
+  @IsIn(['true', 'false'])
+  @IsOptional()
+  includeTotal?: 'true' | 'false';
+
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsOptional()

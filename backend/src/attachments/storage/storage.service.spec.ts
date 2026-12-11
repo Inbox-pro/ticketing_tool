@@ -139,6 +139,17 @@ describe('StorageService', () => {
       expect(put).not.toHaveBeenCalled();
     });
 
+    it('rejects a local-only upload when disk persistence fails', async () => {
+      jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+      jest.spyOn(fs.promises, 'writeFile').mockRejectedValue(new Error('Disk full'));
+      const service = createService();
+      service.onModuleInit();
+
+      await expect(service.writeFile('att1', 'note.txt', Buffer.from('abc')))
+        .rejects.toThrow('Disk full');
+      expect(put).not.toHaveBeenCalled();
+    });
+
     it('should upload to Vercel Blob even if local disk write fails, and rethrow blob upload errors', async () => {
       jest.spyOn(fs, 'existsSync').mockReturnValue(true);
       jest.spyOn(fs.promises, 'writeFile').mockRejectedValue(new Error('Disk full'));
@@ -162,10 +173,19 @@ describe('StorageService', () => {
         }),
       );
 
+      const unlinkSpy = jest.spyOn(fs.promises, 'unlink').mockResolvedValue(undefined);
       (put as jest.Mock).mockRejectedValueOnce(new Error('Blob network error'));
       await expect(
         service.writeFile('att1', 'note.txt', Buffer.from('abc')),
       ).rejects.toThrow('Blob network error');
+
+      // Also verify local cache file is rolled back when local write succeeds but Blob upload fails
+      jest.spyOn(fs.promises, 'writeFile').mockResolvedValueOnce(undefined);
+      (put as jest.Mock).mockRejectedValueOnce(new Error('Blob timeout'));
+      await expect(
+        service.writeFile('att2', 'orphan.txt', Buffer.from('xyz')),
+      ).rejects.toThrow('Blob timeout');
+      expect(unlinkSpy).toHaveBeenCalledWith(expect.stringContaining('att2_orphan.txt'));
     });
   });
 

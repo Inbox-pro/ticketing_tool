@@ -34,6 +34,7 @@ export const TypeBadge: React.FC<Props> = ({ type, showText = true, size = 'md' 
         size === 'sm' ? 'text-xs px-1.5 py-0.5' : 'text-xs px-2 py-0.5'
       }`}
       title={`Type: ${type}`}
+      aria-label={`Type: ${type}`}
     >
       <Icon size={iconSize} className="shrink-0" />
       {showText && <span>{type}</span>}

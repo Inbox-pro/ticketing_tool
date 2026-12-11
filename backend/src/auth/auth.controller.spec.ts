@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { resolveJwtSecret } from './auth.module';
 import { UserRole } from '@prisma/client';
 
 describe('AuthController', () => {
@@ -114,6 +115,21 @@ describe('AuthController', () => {
 
       expect(authService.resetPassword).toHaveBeenCalledWith(dto);
       expect(result.message).toContain('Password has been reset successfully');
+    });
+  });
+
+  describe('resolveJwtSecret', () => {
+    it('rejects missing or placeholder JWT_SECRET in production while allowing strong secrets', () => {
+      const makeCfg = (env: string, secret?: string) => ({
+        get: (key: string) => (key === 'NODE_ENV' ? env : key === 'JWT_SECRET' ? secret : undefined),
+      }) as any;
+
+      expect(() => resolveJwtSecret(makeCfg('production', undefined))).toThrow('JWT_SECRET must be set');
+      expect(() =>
+        resolveJwtSecret(makeCfg('production', 'replace-with-a-secure-random-256-bit-key-in-production')),
+      ).toThrow('JWT_SECRET must be set');
+      expect(resolveJwtSecret(makeCfg('production', 'real-256-bit-secret'))).toBe('real-256-bit-secret');
+      expect(resolveJwtSecret(makeCfg('development', undefined))).toContain('replace-with');
     });
   });
 });

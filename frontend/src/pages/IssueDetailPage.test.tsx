@@ -6,6 +6,9 @@ import { attachmentsApi, activityApi, issuesApi } from '../services/api';
 
 const mockUpdateIssue = vi.fn();
 const mockAddComment = vi.fn();
+const mockAddToast = vi.fn();
+const mockAddAttachment = vi.fn();
+const mockDeleteAttachment = vi.fn();
 
 const stableIssues = [
   {
@@ -50,9 +53,9 @@ vi.mock('../context/AppContext', () => ({
     editComment: vi.fn(),
     deleteComment: vi.fn(),
     refreshIssueComments: vi.fn(),
-    addAttachment: vi.fn(),
-    deleteAttachment: vi.fn(),
-    addToast: vi.fn(),
+    addAttachment: mockAddAttachment,
+    deleteAttachment: mockDeleteAttachment,
+    addToast: mockAddToast,
   }),
 }));
 
@@ -110,6 +113,7 @@ describe('IssueDetailPage', () => {
   });
 
   it('shows Issue Not Found state when id does not match any issue', async () => {
+    vi.spyOn(issuesApi, 'getIssue').mockRejectedValue(new Error('Issue not found'));
     vi.spyOn(attachmentsApi, 'listAttachments').mockResolvedValue([]);
     render(
       <MemoryRouter initialEntries={['/issues/MISSING-999']}>
@@ -122,5 +126,48 @@ describe('IssueDetailPage', () => {
     await waitFor(() => {
       expect(screen.getByText(/Issue Not Found|Ticket Not Found/i)).toBeTruthy();
     });
+  });
+
+  it('rejects disallowed attachment extensions, recovers from upload failure, and succeeds on retry', async () => {
+    vi.spyOn(issuesApi, 'getIssue').mockResolvedValue(stableIssues[0] as any);
+    vi.spyOn(attachmentsApi, 'listAttachments').mockResolvedValue([]);
+    vi.spyOn(activityApi, 'getIssueActivity').mockResolvedValue([]);
+    const uploadSpy = vi.spyOn(attachmentsApi, 'uploadAttachment')
+      .mockRejectedValueOnce(new Error('Storage unavailable'))
+      .mockResolvedValueOnce({
+        id: 'att-new',
+        issueId: 'INB-101',
+        filename: 'diagnostics.log',
+        fileType: 'text/plain',
+        fileSize: 512,
+        uploadDate: new Date().toISOString(),
+      });
+
+    render(
+      <MemoryRouter initialEntries={['/issues/INB-101']}>
+        <Routes>
+          <Route path="/issues/:id" element={<IssueDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText('Webhook Retry Issue')).toBeTruthy());
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+
+    // 1. Disallowed executable file blocked client-side before network upload
+    const exeFile = new File(['MZ'], 'payload.exe', { type: 'application/octet-stream' });
+    fireEvent.change(fileInput, { target: { files: [exeFile] } });
+    expect(mockAddToast).toHaveBeenCalledWith('Disallowed File Type', expect.stringContaining('.exe'), 'error');
+    expect(uploadSpy).not.toHaveBeenCalled();
+
+    // 2. Upload API failure -> error toast without phantom attachment
+    const logFile = new File(['stack trace'], 'diagnostics.log', { type: 'text/plain' });
+    fireEvent.change(fileInput, { target: { files: [logFile] } });
+    await waitFor(() => expect(mockAddToast).toHaveBeenCalledWith('Upload Failed', 'Storage unavailable', 'error'));
+
+    // 3. Retry -> succeeds and renders uploaded attachment
+    fireEvent.change(fileInput, { target: { files: [logFile] } });
+    await waitFor(() => expect(screen.getByText('diagnostics.log')).toBeTruthy());
+    expect(mockAddAttachment).toHaveBeenCalledWith('INB-101', expect.objectContaining({ id: 'att-new' }), true);
   });
 });

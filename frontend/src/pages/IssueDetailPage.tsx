@@ -64,6 +64,7 @@ export const IssueDetailPage: React.FC = () => {
 
   // Find issue (fall back to direct API lookup on deep link)
   const [fetchedIssue, setFetchedIssue] = useState<Issue | null>(null);
+  const [isLoadingIssue, setIsLoadingIssue] = useState<boolean>(() => !issues.some(i => i.id === id));
   const [remoteActivity, setRemoteActivity] = useState<ActivityEvent[] | null>(null);
   const issue = issues.find(i => i.id === id) || fetchedIssue || undefined;
 
@@ -123,7 +124,13 @@ export const IssueDetailPage: React.FC = () => {
     } finally {
       setLoadingAttachments(false);
     }
-  }, [issue?.id, issue?.attachments]);
+  }, [issue?.id]);
+
+  React.useEffect(() => {
+    if (issue?.attachments && issue.attachments.length > 0) {
+      setAttachments(prev => (prev.length === 0 ? issue.attachments! : prev));
+    }
+  }, [issue?.id]);
 
   React.useEffect(() => {
     fetchAttachments();
@@ -136,14 +143,24 @@ export const IssueDetailPage: React.FC = () => {
   }, [issue?.id, refreshIssueComments]);
 
   React.useEffect(() => {
-    if (!id) return;
+    if (!id) {
+      setIsLoadingIssue(false);
+      return;
+    }
     let active = true;
+    const inCache = issues.some(i => i.id === id);
+    if (!inCache) {
+      setIsLoadingIssue(true);
+    }
     issuesApi
       .getIssue(id)
       .then(res => {
         if (active && res && res.id) setFetchedIssue(res);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsLoadingIssue(false);
+      });
     activityApi
       .getIssueActivity(id)
       .then(list => {
@@ -161,6 +178,14 @@ export const IssueDetailPage: React.FC = () => {
       setDescValue(issue.description);
     }
   }, [issue]);
+
+  if (!issue && isLoadingIssue) {
+    return (
+      <div className="p-12 text-center rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+        <p className="text-xs text-zinc-500">Loading issue {id}...</p>
+      </div>
+    );
+  }
 
   if (!issue) {
     return (

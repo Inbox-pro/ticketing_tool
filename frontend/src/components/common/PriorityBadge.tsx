@@ -48,6 +48,7 @@ export const PriorityBadge: React.FC<Props> = ({ priority, size = 'md', showText
         size === 'sm' ? 'text-xs px-1.5 py-0.5' : 'text-xs px-2 py-0.5'
       }`}
       title={`Priority: ${priority}`}
+      aria-label={`Priority: ${priority}`}
     >
       <Icon size={size === 'sm' ? 12 : 14} className="shrink-0 stroke-[2.5]" />
       {showText && <span>{priority}</span>}

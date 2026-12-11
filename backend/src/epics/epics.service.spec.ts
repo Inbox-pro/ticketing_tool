@@ -207,6 +207,15 @@ describe('EpicsService', () => {
   });
 
   describe('getEpicIssues, assignIssue & removeIssue', () => {
+    it('rejects assigning an issue to an epic in another project', async () => {
+      mockPrismaService.epic.findUnique.mockResolvedValueOnce({ id: 'epic-1', projectId: 'proj-2' });
+      mockPrismaService.issue.findUnique.mockResolvedValueOnce({ id: 'INB-1', projectId: 'proj-1' });
+
+      await expect(service.assignIssue('epic-1', 'INB-1'))
+        .rejects.toThrow('The epic must belong to the issue project.');
+      expect(mockPrismaService.issue.update).not.toHaveBeenCalled();
+    });
+
     it('should return epic issues or throw NotFoundException', async () => {
       mockPrismaService.epic.findUnique.mockResolvedValueOnce(null);
       await expect(service.getEpicIssues('missing')).rejects.toThrow(NotFoundException);
@@ -225,8 +234,8 @@ describe('EpicsService', () => {
       mockPrismaService.issue.findUnique.mockResolvedValueOnce(null);
       await expect(service.assignIssue('epic-1', 'missing-issue')).rejects.toThrow(NotFoundException);
 
-      mockPrismaService.epic.findUnique.mockResolvedValueOnce({ id: 'epic-1' });
-      mockPrismaService.issue.findUnique.mockResolvedValueOnce({ id: 'INB-1001' });
+      mockPrismaService.epic.findUnique.mockResolvedValueOnce({ id: 'epic-1', projectId: 'proj-1' });
+      mockPrismaService.issue.findUnique.mockResolvedValueOnce({ id: 'INB-1001', projectId: 'proj-1' });
       mockPrismaService.issue.update.mockResolvedValueOnce({ id: 'INB-1001', epicId: 'epic-1' });
       expect((await service.assignIssue('epic-1', 'INB-1001')).epicId).toBe('epic-1');
 

@@ -118,7 +118,7 @@ export class UsersService {
         select: safeUserSelect,
         skip,
         take: limit,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
       this.prisma.user.count({ where }),
     ]);
@@ -187,15 +187,9 @@ export class UsersService {
     const callerId = currentUser.id || currentUser.sub;
     const callerRole = currentUser.role;
 
-    // Verify target user exists
-    const targetUser = await this.prisma.user.findUnique({ where: { id } });
-    if (!targetUser) {
-      throw new NotFoundException(`User with ID ${id} not found.`);
-    }
-
     // Authorization:
     // - Admin can update anyone (superuser, bypasses all checks)
-    // - Project_Manager can update anyone
+    // - Project_Manager can update anyone except Admin accounts
     // - Others can only update themselves
     const isAdminOrPM =
       callerRole === UserRole.Admin || callerRole === UserRole.Project_Manager;
@@ -209,33 +203,64 @@ export class UsersService {
       throw new ForbiddenException('Only an Admin can assign the Admin role.');
     }
 
-    // Non-Admin/PM callers (self-update) cannot change their own role at all
-    // They may update permitted profile fields only. Role change is blocked for non-admins.
+    // Non-Admin/PM callers (self-update) cannot change their own role or tiers
     if (!isAdminOrPM && dto.role !== undefined) {
       throw new ForbiddenException('You are not authorized to change your own role.');
     }
 
-    // Build the update data — only include provided fields
-    const updateData: Prisma.UserUpdateInput = {};
-
-    if (dto.name !== undefined) updateData.name = dto.name;
-    if (dto.email !== undefined) updateData.email = dto.email.toLowerCase().trim();
-    if (dto.department !== undefined) updateData.department = dto.department;
-    if (dto.supportLevels !== undefined) updateData.supportLevels = { set: dto.supportLevels };
-    if (dto.avatar !== undefined) updateData.avatar = dto.avatar;
-    if (dto.timezone !== undefined) updateData.timezone = dto.timezone;
-    if (dto.status !== undefined) updateData.status = dto.status;
-
-    // Only Admin/PM can change roles (and Admin role already blocked above for non-Admin)
-    if (dto.role !== undefined && isAdminOrPM) {
-      updateData.role = dto.role;
+    if (!isAdminOrPM && dto.supportLevels !== undefined) {
+      throw new ForbiddenException('You are not authorized to change your assigned support tiers.');
     }
 
-    const updated = await this.prisma.user.update({
-      where: { id },
-      data: updateData,
-      select: safeUserSelect,
-    });
+    const runUpdate = async (db: Prisma.TransactionClient | PrismaService) => {
+      const targetUser = await db.user.findUnique({ where: { id } });
+      if (!targetUser) {
+        throw new NotFoundException(`User with ID ${id} not found.`);
+      }
+
+      if (targetUser.role === UserRole.Admin && callerRole !== UserRole.Admin) {
+        throw new ForbiddenException('Only an Admin can update an Admin account.');
+      }
+
+      const updateData: Prisma.UserUpdateInput = {};
+      if (dto.name !== undefined) updateData.name = dto.name;
+      if (dto.email !== undefined) updateData.email = dto.email.toLowerCase().trim();
+      if (dto.department !== undefined) updateData.department = dto.department;
+      if (dto.supportLevels !== undefined) updateData.supportLevels = { set: dto.supportLevels };
+      if (dto.avatar !== undefined) updateData.avatar = dto.avatar;
+      if (dto.timezone !== undefined) updateData.timezone = dto.timezone;
+      if (dto.status !== undefined) updateData.status = dto.status;
+
+      if (dto.role !== undefined && isAdminOrPM) {
+        if (targetUser.role === UserRole.Admin && dto.role !== UserRole.Admin) {
+          const adminCount = await db.user.count({
+            where: { role: UserRole.Admin },
+          });
+          if (adminCount <= 1) {
+            throw new BadRequestException(
+              'Cannot demote the last Admin account. Assign the Admin role to another user first.',
+            );
+          }
+        }
+        updateData.role = dto.role;
+      }
+
+      return db.user.update({
+        where: { id },
+        data: updateData,
+        select: safeUserSelect,
+      });
+    };
+
+    // Serialize role mutations against concurrent requests so the last Admin can never be demoted.
+    const updated = dto.role !== undefined
+      ? await this.prisma.$transaction(async (tx) => {
+          if (typeof (tx as any).$executeRaw === 'function') {
+            await (tx as any).$executeRaw`SELECT pg_advisory_xact_lock(918273, 1)`;
+          }
+          return runUpdate(tx);
+        })
+      : await runUpdate(this.prisma);
 
     this.logger.log(`User updated: ${id} by caller ${callerId}`);
     return updated as SafeUser;
@@ -251,65 +276,100 @@ export class UsersService {
   ): Promise<{ message: string }> {
     const callerId = currentUser.id || currentUser.sub;
 
-    // Verify target user exists
-    const targetUser = await this.prisma.user.findUnique({ where: { id } });
-    if (!targetUser) {
-      throw new NotFoundException(`User with ID ${id} not found.`);
-    }
-
-    // Prevent self-deletion
+    // Prevent self-deletion before acquiring DB lock
     if (callerId === id) {
+      const exists = await this.prisma.user.findUnique({ where: { id }, select: { id: true } });
+      if (!exists) {
+        throw new NotFoundException(`User with ID ${id} not found.`);
+      }
       throw new BadRequestException('You cannot delete your own account.');
     }
 
-    // Prevent deleting the last active Admin account
-    if (targetUser.role === UserRole.Admin) {
-      const adminCount = await this.prisma.user.count({
-        where: { role: UserRole.Admin },
+    await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$executeRaw === 'function') {
+        await (tx as any).$executeRaw`SELECT pg_advisory_xact_lock(918273, 1)`;
+      }
+
+      // Verify target user exists inside transaction
+      const targetUser = await tx.user.findUnique({ where: { id } });
+      if (!targetUser) {
+        throw new NotFoundException(`User with ID ${id} not found.`);
+      }
+
+      // Prevent deleting the last active Admin account atomically
+      if (targetUser.role === UserRole.Admin) {
+        const adminCount = await tx.user.count({
+          where: { role: UserRole.Admin },
+        });
+        if (adminCount <= 1) {
+          throw new BadRequestException(
+            'Cannot delete the last Admin account. Assign the Admin role to another user first.',
+          );
+        }
+      }
+
+      // Pre-check: prevent deletion if the user is a project lead (would trigger P2003)
+      const ledProjectCount = await tx.project.count({
+        where: { leadId: id },
       });
-      if (adminCount <= 1) {
+      if (ledProjectCount > 0) {
         throw new BadRequestException(
-          'Cannot delete the last Admin account. Assign the Admin role to another user first.',
+          `Cannot delete user ${id}: they are the lead of ${ledProjectCount} project(s). ` +
+            'Reassign or remove those projects first.',
         );
       }
-    }
 
-    // Pre-check: prevent deletion if the user is a project lead (would trigger P2003)
-    const ledProjectCount = await this.prisma.project.count({
-      where: { leadId: id },
+      // Pre-check: prevent deletion if the user has reported issues
+      const reportedIssuesCount = await tx.issue.count({
+        where: { reporterId: id },
+      });
+      if (reportedIssuesCount > 0) {
+        throw new BadRequestException(
+          `Cannot delete user ${id}: they are the reporter of ${reportedIssuesCount} issue(s). ` +
+            'Reassign or remove those issues first.',
+        );
+      }
+
+      // Pre-check: prevent deletion if the user has authored comments
+      const commentCount = await tx.comment.count({
+        where: { authorId: id },
+      });
+      if (commentCount > 0) {
+        throw new BadRequestException(
+          `Cannot delete user ${id}: they are the author of ${commentCount} comment(s). ` +
+            'Remove or reassign those comments first.',
+        );
+      }
+
+      // Pre-check: prevent P2003 FK failure if user is referenced by non-nullable EscalationRecord or ActivityEvent
+      const escalationCount = (tx as any).escalationRecord?.count
+        ? await (tx as any).escalationRecord.count({
+            where: { escalatedByUserId: id },
+          })
+        : 0;
+      if (escalationCount > 0) {
+        throw new BadRequestException(
+          `Cannot delete user ${id}: they created ${escalationCount} escalation record(s). ` +
+            'Deactivate the user instead to preserve audit history.',
+        );
+      }
+
+      const activityCount = (tx as any).activityEvent?.count
+        ? await (tx as any).activityEvent.count({
+            where: { userId: id },
+          })
+        : 0;
+      if (activityCount > 0) {
+        throw new BadRequestException(
+          `Cannot delete user ${id}: they have ${activityCount} audit activity event(s). ` +
+            'Deactivate the user instead to preserve audit history.',
+        );
+      }
+
+      // Hard delete — Prisma will cascade Notifications, PasswordResetTokens and SavedFilters,
+      // and SET NULL on assignedIssues and escalatedAssignments per schema.
+      await tx.user.delete({ where: { id } });
     });
-    if (ledProjectCount > 0) {
-      throw new BadRequestException(
-        `Cannot delete user ${id}: they are the lead of ${ledProjectCount} project(s). ` +
-          'Reassign or remove those projects first.',
-      );
-    }
-
-    // Pre-check: prevent deletion if the user has reported issues
-    const reportedIssuesCount = await this.prisma.issue.count({
-      where: { reporterId: id },
-    });
-    if (reportedIssuesCount > 0) {
-      throw new BadRequestException(
-        `Cannot delete user ${id}: they are the reporter of ${reportedIssuesCount} issue(s). ` +
-          'Reassign or remove those issues first.',
-      );
-    }
-
-    // Pre-check: prevent deletion if the user has authored comments
-    const commentCount = await this.prisma.comment.count({
-      where: { authorId: id },
-    });
-    if (commentCount > 0) {
-      throw new BadRequestException(
-        `Cannot delete user ${id}: they are the author of ${commentCount} comment(s). ` +
-          'Remove or reassign those comments first.',
-      );
-    }
-
-    // Hard delete — Prisma will cascade Notifications and SavedFilters,
-    // and SET NULL on assignedIssues and escalatedAssignments per schema.
-    await this.prisma.user.delete({ where: { id } });
 
     this.logger.log(`User deleted: ${id} by caller ${callerId}`);
     return { message: `User ${id} has been permanently deleted.` };

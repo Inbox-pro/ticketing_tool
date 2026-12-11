@@ -6,6 +6,9 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { Reflector } from '@nestjs/core';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { IssueStatus, Priority, SupportLevel, IssueType, UserRole } from '@prisma/client';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
+import { UpdateCommentDto } from './dto/update-comment.dto.js';
+import { CreateCommentDto } from './dto/create-comment.dto.js';
 
 describe('IssuesController', () => {
   let controller: IssuesController;
@@ -116,14 +119,30 @@ describe('IssuesController', () => {
 
     mockIssuesService.editComment.mockResolvedValue({ id: 'comm-1', content: 'Edited' });
     expect(
-      await controller.editComment('comm-1', { content: 'Edited' }, { id: 'user-1', role: UserRole.Admin }),
+      await controller.editComment('INB-1001', 'comm-1', { content: 'Edited' }, { id: 'user-1', role: UserRole.Admin }),
     ).toEqual({ id: 'comm-1', content: 'Edited' });
-    expect(mockIssuesService.editComment).toHaveBeenCalledWith('comm-1', 'Edited', 'user-1', UserRole.Admin);
+    expect(mockIssuesService.editComment).toHaveBeenCalledWith('INB-1001', 'comm-1', 'Edited', 'user-1', UserRole.Admin);
 
     mockIssuesService.deleteComment.mockResolvedValue({ success: true });
     expect(
-      await controller.deleteComment('comm-1', { sub: 'user-1', role: UserRole.Developer }),
+      await controller.deleteComment('INB-1001', 'comm-1', { sub: 'user-1', role: UserRole.Developer }),
     ).toEqual({ success: true });
-    expect(mockIssuesService.deleteComment).toHaveBeenCalledWith('comm-1', 'user-1', UserRole.Developer);
+    expect(mockIssuesService.deleteComment).toHaveBeenCalledWith('INB-1001', 'comm-1', 'user-1', UserRole.Developer);
+  });
+
+  it.each([CreateCommentDto, UpdateCommentDto])('validates comment body for %p', async (metatype) => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: true },
+    });
+    const validate = (value: object) => pipe.transform(value, { type: 'body', metatype });
+
+    for (const body of [{}, { content: '' }, { content: '  ' }, { content: 42 }]) {
+      await expect(validate(body)).rejects.toThrow(BadRequestException);
+    }
+    await expect(validate({ content: 'Useful comment', unexpected: true })).rejects.toThrow(BadRequestException);
+    await expect(validate({ content: 'Useful comment' })).resolves.toMatchObject({ content: 'Useful comment' });
   });
 });

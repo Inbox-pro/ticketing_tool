@@ -11,17 +11,17 @@ import {
   KeyRound,
   AlertCircle,
 } from 'lucide-react';
-import { SupportLevel } from '../types';
+import { SupportLevel, User } from '../types';
 import { SupportBadge } from '../components/common/SupportBadge';
 import { calculateSLAInfo } from '../services/storage';
 import { usersApi } from '../services/api';
 
 export const ProfilePage: React.FC = () => {
-  const { currentUser, setCurrentUser, updateUser, issues, settings, addToast } = useApp();
+  const { currentUser, updateUser, issues, settings, addToast } = useApp();
 
   const [name, setName] = useState(currentUser.name);
   const [email, setEmail] = useState(currentUser.email);
-  const [role, setRole] = useState(currentUser.role);
+  const canAssignSupportTiers = currentUser.role === 'Admin' || currentUser.role === 'Project Manager';
   const [avatar, setAvatar] = useState(currentUser.avatar);
   const [supportLevels, setSupportLevels] = useState<SupportLevel[]>(currentUser.supportLevels);
 
@@ -70,13 +70,17 @@ export const ProfilePage: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateUser(currentUser.id, {
-      name: name.trim(),
-      email: email.trim(),
-      role: role.trim(),
-      avatar: avatar.trim(),
-      supportLevels,
-    });
+    const changes: Partial<User> = {};
+    if (name.trim() !== currentUser.name) changes.name = name.trim();
+    if (email.trim() !== currentUser.email) changes.email = email.trim();
+    if (avatar.trim() !== currentUser.avatar) changes.avatar = avatar.trim();
+    if (canAssignSupportTiers && (
+      supportLevels.length !== currentUser.supportLevels.length ||
+      supportLevels.some(level => !currentUser.supportLevels.includes(level))
+    )) {
+      changes.supportLevels = supportLevels;
+    }
+    if (Object.keys(changes).length > 0) await updateUser(currentUser.id, changes);
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -232,8 +236,8 @@ export const ProfilePage: React.FC = () => {
             </label>
             <input
               type="text"
-              value={role}
-              onChange={e => setRole(e.target.value)}
+              value={currentUser.role}
+              readOnly
               className="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-zinc-900 dark:text-zinc-100 focus:outline-none"
             />
           </div>
@@ -262,6 +266,7 @@ export const ProfilePage: React.FC = () => {
                 <button
                   type="button"
                   key={lvl}
+                  disabled={!canAssignSupportTiers}
                   onClick={() => toggleLevel(lvl)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center gap-1 ${
                     isSelected

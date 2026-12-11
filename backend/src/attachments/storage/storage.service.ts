@@ -103,7 +103,7 @@ export class StorageService implements OnModuleInit {
     const resolvedPath = path.resolve(this.storageDir, safeKey);
     const normalizedStorageDir = path.resolve(this.storageDir);
 
-    if (!resolvedPath.startsWith(normalizedStorageDir)) {
+    if (resolvedPath !== normalizedStorageDir && !resolvedPath.startsWith(normalizedStorageDir + path.sep)) {
       throw new BadRequestException('Path traversal attempt detected.');
     }
     return resolvedPath;
@@ -166,15 +166,20 @@ export class StorageService implements OnModuleInit {
   async writeFile(attachmentId: string, originalFilename: string, buffer: Buffer): Promise<string> {
     const filePath = this.getFilePath(attachmentId, originalFilename);
 
+    const blobEnabled = this.isBlobStorageEnabled();
+    let localWritten = false;
+
     // 1. Write to local cache/disk
     try {
       await fs.promises.writeFile(filePath, buffer);
+      localWritten = true;
     } catch (fsErr: any) {
       this.logger.warn(`Failed writing to local path ${filePath}: ${fsErr.message}`);
+      if (!blobEnabled) throw fsErr;
     }
 
     // 2. Write to Vercel Blob if enabled (Permanent Cloud Storage)
-    if (this.isBlobStorageEnabled()) {
+    if (blobEnabled) {
       const blobKey = `attachments/${this.getStorageKey(attachmentId, originalFilename)}`;
       try {
         await put(
@@ -189,6 +194,9 @@ export class StorageService implements OnModuleInit {
           `Attachment permanently stored in Vercel Blob (${this.blobAccess}): ${blobKey}`,
         );
       } catch (blobErr: any) {
+        if (localWritten) {
+          await fs.promises.unlink(filePath).catch(() => undefined);
+        }
         this.logger.error(`Vercel Blob upload failed for ${blobKey}: ${blobErr.message}`);
         throw blobErr;
       }

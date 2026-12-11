@@ -16,6 +16,7 @@ import {
 import { User, SupportLevel, UserRole } from '../types';
 import { SupportBadge } from '../components/common/SupportBadge';
 import { ConfirmModal } from '../components/common/ConfirmModal';
+import { AccountSwitchForm } from '../components/common/AccountSwitchForm';
 import { ALL_ROLES } from '../services/rbac';
 
 export const TeamPage: React.FC = () => {
@@ -23,7 +24,6 @@ export const TeamPage: React.FC = () => {
     users, 
     issues, 
     currentUser, 
-    setCurrentUser, 
     addUser, 
     updateUser, 
     deleteUser,
@@ -37,16 +37,18 @@ export const TeamPage: React.FC = () => {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [userToDelete, setUserToDelete] = useState<User | null>(null);
+  const [switchTarget, setSwitchTarget] = useState<User | null>(null);
 
   // Form
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [role, setRole] = useState<string>('Support Agent');
   const [selectedLevels, setSelectedLevels] = useState<SupportLevel[]>(['L1']);
 
   const filteredUsers = users.filter(u => {
     if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
     return u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q) || u.role.toLowerCase().includes(q);
   });
 
@@ -82,6 +84,7 @@ export const TeamPage: React.FC = () => {
         name: name.trim(),
         email: email.trim(),
         role,
+        password,
         department: 'Customer Operations',
         avatar: `https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80`,
         supportLevels: selectedLevels,
@@ -91,6 +94,7 @@ export const TeamPage: React.FC = () => {
       if (created) {
         setName('');
         setEmail('');
+        setPassword('');
         setIsAddOpen(false);
       }
     }
@@ -180,11 +184,31 @@ export const TeamPage: React.FC = () => {
         />
       </div>
 
-      {/* Loading state */}
+      {/* Loading / Empty / Team Grid */}
       {isUsersLoading && users.length === 0 ? (
         <div className="p-12 text-center text-zinc-500 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl">
           <RefreshCw size={24} className="animate-spin mx-auto mb-2 text-blue-600" />
           <p className="text-xs font-medium">Loading workspace team members...</p>
+        </div>
+      ) : filteredUsers.length === 0 ? (
+        <div className="p-12 text-center rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+          <Users size={24} className="mx-auto mb-2 text-zinc-400" />
+          <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
+            {searchQuery.trim() ? 'No members match your search.' : 'No team members found.'}
+          </p>
+          {searchQuery.trim() && (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+              Try a different name, email address, or role, or{' '}
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="text-blue-600 dark:text-blue-400 font-semibold hover:underline"
+              >
+                clear search
+              </button>
+              .
+            </p>
+          )}
         </div>
       ) : (
         /* Team Grid */
@@ -276,10 +300,7 @@ export const TeamPage: React.FC = () => {
 
                   {!isCurrent ? (
                     <button
-                      onClick={() => {
-                        setCurrentUser(user);
-                        addToast('User Switched', `Active session switched to ${user.name}`, 'info');
-                      }}
+                      onClick={() => setSwitchTarget(user)}
                       className="px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-blue-600 hover:text-white text-zinc-700 dark:text-zinc-300 text-[11px] font-semibold transition"
                     >
                       Switch to User
@@ -291,6 +312,9 @@ export const TeamPage: React.FC = () => {
                     </span>
                   )}
                 </div>
+                {switchTarget?.id === user.id && (
+                  <AccountSwitchForm user={user} onClose={() => setSwitchTarget(null)} />
+                )}
               </div>
             );
           })}
@@ -332,6 +356,15 @@ export const TeamPage: React.FC = () => {
                   className="w-full text-xs rounded-md border border-zinc-200 dark:border-zinc-700 px-3 py-2 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none"
                 />
               </div>
+
+              {!editingUser && (
+                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                  Initial password
+                  <input type="password" autoComplete="new-password" required minLength={8}
+                    value={password} onChange={e => setPassword(e.target.value)}
+                    className="mt-1 block w-full rounded-md border border-zinc-200 bg-transparent px-3 py-2 dark:border-zinc-700" />
+                </label>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
@@ -379,7 +412,7 @@ export const TeamPage: React.FC = () => {
               <div className="flex items-center justify-end gap-2 pt-3">
                 <button
                   type="button"
-                  onClick={() => setIsAddOpen(false)}
+                  onClick={() => { setPassword(''); setIsAddOpen(false); }}
                   className="px-3 py-1.5 text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 rounded-md"
                 >
                   Cancel

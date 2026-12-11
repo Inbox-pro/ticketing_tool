@@ -5,6 +5,7 @@ import {
   Post,
   Param,
   Body,
+  Query,
   UseGuards,
   HttpCode,
   HttpStatus,
@@ -25,10 +26,23 @@ export class NotificationsController {
   /**
    * GET /api/notifications
    * Return notifications belonging exclusively to the authenticated user, newest first.
+   * Supports optional ?limit= and ?offset= query params for paginated feeds.
    */
   @Get()
-  async findAll(@CurrentUser() user: { id: string }): Promise<Notification[]> {
-    return this.notificationsService.findAllForUser(user.id);
+  async findAll(
+    @CurrentUser() user: { id: string },
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+  ): Promise<Notification[]> {
+    const parsedLimit = limit !== undefined ? Number(limit) : undefined;
+    const parsedOffset = offset !== undefined ? Number(offset) : undefined;
+    const hasPagination =
+      (parsedLimit !== undefined && Number.isFinite(parsedLimit) && parsedLimit > 0) ||
+      (parsedOffset !== undefined && Number.isFinite(parsedOffset) && parsedOffset > 0);
+    return this.notificationsService.findAllForUser(
+      user.id,
+      hasPagination ? { limit: parsedLimit, offset: parsedOffset } : undefined,
+    );
   }
 
   /**

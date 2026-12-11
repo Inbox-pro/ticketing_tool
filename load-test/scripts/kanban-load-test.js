@@ -15,7 +15,7 @@ export function setup() {
   const loginRes = http.post(
     `${BASE_URL}/auth/login`,
     JSON.stringify({
-      email: AUTH_CREDENTIALS.admin.email,
+      emailOrId: AUTH_CREDENTIALS.admin.emailOrId,
       password: AUTH_CREDENTIALS.admin.password,
     }),
     { headers: { 'Content-Type': 'application/json' } }

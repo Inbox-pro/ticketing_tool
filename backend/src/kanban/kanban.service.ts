@@ -24,6 +24,15 @@ export const KANBAN_COLUMNS: KanbanColumnDefinition[] = [
   { id: 'Closed', dbStatus: IssueStatus.Closed, title: 'Closed', color: 'border-zinc-300 dark:border-zinc-700', order: 7 },
 ];
 
+const SAFE_KANBAN_USER_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  avatar: true,
+  role: true,
+  supportLevels: true,
+} as const;
+
 @Injectable()
 export class KanbanService {
   constructor(private readonly prisma: PrismaService) {}
@@ -179,8 +188,8 @@ export class KanbanService {
     const issue = await this.prisma.issue.findUnique({
       where: { id },
       include: {
-        assignee: true,
-        reporter: true,
+        assignee: { select: SAFE_KANBAN_USER_SELECT },
+        reporter: { select: SAFE_KANBAN_USER_SELECT },
         project: true,
         sprint: true,
         epic: true,
@@ -259,7 +268,7 @@ export class KanbanService {
         where: { id },
         data: updates,
         include: {
-          assignee: true,
+          assignee: { select: SAFE_KANBAN_USER_SELECT },
           project: true,
           sprint: true,
           epic: true,
@@ -305,7 +314,15 @@ export class KanbanService {
     if (dto.targetSprintId !== undefined) {
       if (dto.targetSprintId && dto.targetSprintId !== 'backlog') {
         const sprintExists = await this.prisma.sprint.findUnique({ where: { id: dto.targetSprintId } });
-        updates.sprint = sprintExists ? { connect: { id: dto.targetSprintId } } : { disconnect: true };
+        if (!sprintExists) {
+          throw new BadRequestException(`Sprint with ID '${dto.targetSprintId}' does not exist.`);
+        }
+        if (sprintExists.projectId && sprintExists.projectId !== issue.projectId) {
+          throw new BadRequestException(
+            `Sprint '${dto.targetSprintId}' belongs to a different project than issue '${id}'.`,
+          );
+        }
+        updates.sprint = { connect: { id: dto.targetSprintId } };
       } else {
         updates.sprint = { disconnect: true };
       }
@@ -336,7 +353,7 @@ export class KanbanService {
         where: { id },
         data: updates,
         include: {
-          assignee: true,
+          assignee: { select: SAFE_KANBAN_USER_SELECT },
           project: true,
           sprint: true,
           epic: true,

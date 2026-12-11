@@ -18,7 +18,7 @@ export function setup() {
   const loginRes = http.post(
     `${BASE_URL}/auth/login`,
     JSON.stringify({
-      email: AUTH_CREDENTIALS.admin.email,
+      emailOrId: AUTH_CREDENTIALS.admin.emailOrId,
       password: AUTH_CREDENTIALS.admin.password,
     }),
     { headers: { 'Content-Type': 'application/json' } }
@@ -64,7 +64,7 @@ export default function (data) {
   });
 
   group('Feed & Notifications', () => {
-    const feed = http.get(`${BASE_URL}/activity/feed?limit=10`, { headers });
+    const feed = http.get(`${BASE_URL}/activity?limit=10`, { headers });
     check(feed, { 'activity feed 200': (r) => r.status === 200 });
 
     const notifs = http.get(`${BASE_URL}/notifications/unread-count`, { headers });

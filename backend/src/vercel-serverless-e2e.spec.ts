@@ -1,5 +1,14 @@
 import { EventEmitter } from 'events';
-import handler, { bootstrapServer } from './serverless';
+import handler, { bootstrapServer, closeServer } from './serverless';
+import { PrismaService } from './prisma/prisma.service';
+
+// Exercise the HTTP pipeline with a provider that cannot connect to a database.
+jest.mock('./prisma/prisma.service', () => ({
+  PrismaService: class {
+    async onModuleInit() {}
+    async onModuleDestroy() {}
+  },
+}));
 
 function executeRequest(options: {
   method?: string;
@@ -7,9 +16,7 @@ function executeRequest(options: {
   headers?: Record<string, string>;
   body?: any;
 }): Promise<{ status: number; body: any; headers: Record<string, any> }> {
-  return new Promise(async (resolve) => {
-    await bootstrapServer();
-
+  return new Promise((resolve, reject) => {
     const req: any = new EventEmitter();
     req.method = options.method || 'GET';
     req.url = options.url;
@@ -58,11 +65,21 @@ function executeRequest(options: {
       res.end(typeof data === 'object' ? JSON.stringify(data) : data);
     };
 
-    handler(req, res);
+    Promise.resolve(handler(req, res)).catch(reject);
   });
 }
 
 describe('Vercel Serverless End-to-End Pipeline Integration', () => {
+  beforeAll(async () => {
+    jest.spyOn(PrismaService.prototype, 'onModuleInit').mockResolvedValue(undefined);
+    jest.spyOn(PrismaService.prototype, 'onModuleDestroy').mockResolvedValue(undefined);
+    await bootstrapServer();
+  });
+
+  afterAll(async () => {
+    await closeServer();
+    jest.restoreAllMocks();
+  });
   it('1. GET /api/health — should reach AppController and return 200 OK', async () => {
     const res = await executeRequest({ url: '/api/health' });
     expect(res.status).toBe(200);
@@ -135,5 +152,16 @@ describe('Vercel Serverless End-to-End Pipeline Integration', () => {
     });
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ok');
+  });
+
+  it('rejects an unexpected login field at the HTTP validation boundary', async () => {
+    const result = await executeRequest({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      body: { email: 'fixture@example.com', password: 'fixture-password', unexpected: true },
+    });
+    expect(result.status).toBe(400);
+    expect(result.body.message).toContain('property unexpected should not exist');
   });
 });

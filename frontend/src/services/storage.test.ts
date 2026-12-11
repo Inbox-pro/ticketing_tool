@@ -19,17 +19,19 @@ describe('storage service & helpers', () => {
     vi.restoreAllMocks();
   });
 
-  it('storage.init() populates seed data when empty and backfills missing passwords on existing users', () => {
+  it('storage.init() populates seed data when empty and removes legacy cached user passwords', () => {
     storage.init();
     expect(storage.getProjects().length).toBeGreaterThan(0);
     expect(storage.getUsers().length).toBeGreaterThan(0);
     expect(storage.getSavedFilters().length).toBe(3);
 
-    // Simulate user stored without password
-    const userWithoutPass = { ...INITIAL_USERS[0], password: '' };
-    storage.saveUsers([userWithoutPass]);
+    const legacyUser = { ...INITIAL_USERS[0], password: 'storage-test-fixture' };
+    localStorage.setItem('inbox_users', JSON.stringify([legacyUser]));
     storage.init();
-    expect(storage.getUsers()[0].password).toBe(INITIAL_USERS[0].password);
+    expect(storage.getUsers()[0]).not.toHaveProperty('password');
+    expect(JSON.parse(localStorage.getItem('inbox_users')!)[0]).not.toHaveProperty('password');
+    storage.saveUsers([legacyUser]);
+    expect(JSON.parse(localStorage.getItem('inbox_users')!)[0]).not.toHaveProperty('password');
   });
 
   it('handles corrupted JSON, null values, array mismatches, and storage errors safely', () => {
@@ -225,7 +227,8 @@ describe('storage service & helpers', () => {
       resolutionSLAHours: 24,
     });
     expect(responseOnlyBreached.status).toBe('Breached');
-    expect(responseOnlyBreached.resolutionText).toContain('Response breached');
+    expect(responseOnlyBreached.resolutionText).toContain('Response breached · ');
+    expect(responseOnlyBreached.resolutionText).not.toContain('Â');
     expect(responseOnlyBreached.resolutionText).toContain('remaining');
   });
 });

@@ -59,6 +59,25 @@ describe('SearchService', () => {
   });
 
   describe('search', () => {
+    it('skips every entity count for a results-only search', async () => {
+      const delegates = [
+        mockPrismaService.issue, mockPrismaService.project, mockPrismaService.epic,
+        mockPrismaService.sprint, mockPrismaService.user,
+      ];
+      for (const delegate of delegates) delegate.findMany.mockResolvedValue([]);
+
+      const result = await service.search({ q: 'gateway', limit: 15, includeTotal: 'false' });
+      for (const delegate of delegates) {
+        expect(delegate.findMany).toHaveBeenCalledTimes(1);
+        expect(delegate.count).not.toHaveBeenCalled();
+      }
+      const json = JSON.parse(JSON.stringify(result));
+      expect(json.data.results).toEqual([]);
+      expect(json.data.pagination).toEqual({ page: 1, limit: 15 });
+      expect(json.data).not.toHaveProperty('total');
+      expect(json).not.toHaveProperty('totalCount');
+    });
+
     it('should return empty result immediately when query is empty or whitespace', async () => {
       const result = await service.search({ q: '' });
 
@@ -217,6 +236,26 @@ describe('SearchService', () => {
             projectId: 'proj-1',
           }),
         }),
+      );
+    });
+
+    it('should apply page offset across entities when type is all and page > 1', async () => {
+      const delegates = [
+        mockPrismaService.issue, mockPrismaService.project, mockPrismaService.epic,
+        mockPrismaService.sprint, mockPrismaService.user,
+      ];
+      for (const delegate of delegates) {
+        delegate.findMany.mockResolvedValue([]);
+        delegate.count.mockResolvedValue(0);
+      }
+
+      await service.search({ q: 'bug', type: 'all', page: 2, limit: 5 });
+
+      expect(mockPrismaService.issue.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 5, take: 5 }),
+      );
+      expect(mockPrismaService.project.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 5, take: 5 }),
       );
     });
 

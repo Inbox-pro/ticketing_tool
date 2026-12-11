@@ -18,6 +18,7 @@ import { EscalateIssueDto } from './dto/escalate-issue.dto.js';
 import { UpdateStatusDto } from './dto/update-status.dto.js';
 import { QueryIssuesDto } from './dto/query-issues.dto.js';
 import { CreateCommentDto } from './dto/create-comment.dto.js';
+import { UpdateCommentDto } from './dto/update-comment.dto.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -170,12 +171,13 @@ export class IssuesController {
   @Patch(':id/comments/:commentId')
   @HttpCode(HttpStatus.OK)
   async editComment(
+    @Param('id') id: string,
     @Param('commentId') commentId: string,
-    @Body() dto: { content: string },
+    @Body() dto: UpdateCommentDto,
     @CurrentUser() user: any,
   ) {
     const userId = user.id || user.sub;
-    return this.issuesService.editComment(commentId, dto.content, userId, user.role);
+    return this.issuesService.editComment(id, commentId, dto.content, userId, user.role);
   }
 
   /**
@@ -185,11 +187,12 @@ export class IssuesController {
   @Delete(':id/comments/:commentId')
   @HttpCode(HttpStatus.OK)
   async deleteComment(
+    @Param('id') id: string,
     @Param('commentId') commentId: string,
     @CurrentUser() user: any,
   ) {
     const userId = user.id || user.sub;
-    return this.issuesService.deleteComment(commentId, userId, user.role);
+    return this.issuesService.deleteComment(id, commentId, userId, user.role);
   }
 
   /**

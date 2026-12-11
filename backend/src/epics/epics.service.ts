@@ -138,25 +138,22 @@ export class EpicsService {
     const page = query.page && query.page > 0 ? query.page : 1;
     const limit = query.limit && query.limit > 0 ? query.limit : 50;
 
-    const [epics, totalCount] = await Promise.all([
-      this.prisma.epic.findMany({
-        where,
-        skip: (page - 1) * limit,
-        take: limit,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          project: { select: { id: true, key: true, name: true } },
-          issues: {
-            select: {
-              id: true,
-              status: true,
-              storyPoints: true,
-            },
+    const epics = await this.prisma.epic.findMany({
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        project: { select: { id: true, key: true, name: true } },
+        issues: {
+          select: {
+            id: true,
+            status: true,
+            storyPoints: true,
           },
         },
-      }),
-      this.prisma.epic.count({ where }),
-    ]);
+      },
+    });
 
     return epics.map((epic) => {
       const metrics = this.computeMetrics(epic.issues);
@@ -222,7 +219,18 @@ export class EpicsService {
 
     if (dto.dueDate !== undefined) {
       if (dto.dueDate) {
-        data.dueDate = this.parseDueDate(dto.dueDate);
+        const existingDateStr = existing.dueDate
+          ? new Date(existing.dueDate).toISOString().slice(0, 10)
+          : null;
+        if (existingDateStr && dto.dueDate.slice(0, 10) === existingDateStr) {
+          const parsedExisting = new Date(dto.dueDate);
+          if (isNaN(parsedExisting.getTime())) {
+            throw new BadRequestException('Invalid dueDate provided.');
+          }
+          data.dueDate = parsedExisting;
+        } else {
+          data.dueDate = this.parseDueDate(dto.dueDate);
+        }
       } else {
         data.dueDate = null;
       }
@@ -293,6 +301,10 @@ export class EpicsService {
     }
     if (!issue) {
       throw new NotFoundException(`Issue with ID '${issueId}' was not found.`);
+    }
+
+    if (issue.projectId !== epic.projectId) {
+      throw new BadRequestException('The epic must belong to the issue project.');
     }
 
     return this.prisma.issue.update({

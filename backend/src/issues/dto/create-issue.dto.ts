@@ -17,6 +17,14 @@ export class CreateIssueDto {
   @IsOptional()
   description?: string;
 
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    if (trimmed === 'Sub-task' || trimmed.toLowerCase() === 'sub-task') {
+      return IssueType.Sub_task;
+    }
+    return trimmed;
+  })
   @IsEnum(IssueType)
   type: IssueType;
 

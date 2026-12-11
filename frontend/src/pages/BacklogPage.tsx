@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   Plus, 
   Play, 
@@ -36,8 +36,38 @@ export const BacklogPage: React.FC = () => {
     updateIssue 
   } = useApp();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(projects[0]?.id || 'proj-1');
+  const urlProjectParam = searchParams.get('project') || searchParams.get('projectId') || '';
+  const resolveProjectId = React.useCallback(
+    (param: string) => {
+      if (!param) return projects[0]?.id || 'proj-1';
+      const matched = projects.find(p => p.id === param || p.key === param);
+      if (matched) return matched.id;
+      return projects.length === 0 ? param : projects[0].id;
+    },
+    [projects],
+  );
+
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(() =>
+    resolveProjectId(urlProjectParam),
+  );
+
+  React.useEffect(() => {
+    if (urlProjectParam) {
+      setSelectedProjectId(resolveProjectId(urlProjectParam));
+    } else if (projects.length > 0 && !projects.some(p => p.id === selectedProjectId)) {
+      setSelectedProjectId(projects[0].id);
+    }
+  }, [urlProjectParam, projects, resolveProjectId, selectedProjectId]);
+
+  const handleProjectChange = (nextProjectId: string) => {
+    setSelectedProjectId(nextProjectId);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('projectId');
+    nextParams.set('project', nextProjectId);
+    setSearchParams(nextParams, { replace: true });
+  };
   const [isCreateSprintOpen, setIsCreateSprintOpen] = useState(false);
   const [newSprintName, setNewSprintName] = useState('');
   const [newSprintGoal, setNewSprintGoal] = useState('');
@@ -100,10 +130,10 @@ export const BacklogPage: React.FC = () => {
     i => i.projectId === selectedProjectId && (!i.sprintId || !projectSprints.some(s => s.id === i.sprintId))
   );
 
-  const handleCreateSprint = (e: React.FormEvent) => {
+  const handleCreateSprint = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSprintName.trim()) return;
-    createSprint({
+    const created = await createSprint({
       projectId: selectedProjectId,
       name: newSprintName.trim(),
       goal: newSprintGoal.trim() || undefined,
@@ -111,8 +141,11 @@ export const BacklogPage: React.FC = () => {
       endDate: newSprintEndDate || new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString().split('T')[0],
       status: 'future',
     });
+    if (created === null) return;
     setNewSprintName('');
     setNewSprintGoal('');
+    setNewSprintStartDate('');
+    setNewSprintEndDate('');
     setIsCreateSprintOpen(false);
   };
 
@@ -124,7 +157,7 @@ export const BacklogPage: React.FC = () => {
 
   // Move issue to sprint helper
   const handleMoveIssueToSprint = (issueId: string, sprintId?: string) => {
-    updateIssue(issueId, { sprintId: sprintId || undefined });
+    updateIssue(issueId, { sprintId: sprintId || 'backlog' });
   };
 
   return (
@@ -149,7 +182,8 @@ export const BacklogPage: React.FC = () => {
           {/* Project Switcher */}
           <select
             value={selectedProjectId}
-            onChange={e => setSelectedProjectId(e.target.value)}
+            onChange={e => handleProjectChange(e.target.value)}
+            aria-label="Select backlog project"
             className="text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 px-3 py-2 font-medium focus:outline-none"
           >
             {projects.map(p => (

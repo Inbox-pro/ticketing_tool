@@ -17,7 +17,7 @@ vi.mock('../context/AppContext', () => ({
         projectId: 'proj-1',
         assigneeId: 'u1',
         labels: [],
-        createdDate: new Date().toISOString(),
+        createdDate: new Date(Date.now() - 10 * 3600000).toISOString(),
         updatedDate: new Date().toISOString(),
         responseSLAHours: 8,
         resolutionSLAHours: 48,
@@ -33,7 +33,7 @@ vi.mock('../context/AppContext', () => ({
         projectId: 'proj-1',
         assigneeId: 'u1',
         labels: [],
-        createdDate: new Date().toISOString(),
+        createdDate: new Date(Date.now() - 10 * 3600000).toISOString(),
         updatedDate: new Date().toISOString(),
         responseSLAHours: 1,
         resolutionSLAHours: 4,
@@ -68,5 +68,19 @@ describe('SupportCenterPage', () => {
     // Switch back to L1 queue and open Escalate modal
     fireEvent.click(screen.getByText(/L1 Frontline/i));
     expect(screen.getByText('L1 Onboarding Question')).toBeTruthy();
+
+    // Filter by Escalated & Search queue
+    fireEvent.click(screen.getByRole('button', { name: /Escalated/i }));
+    expect(screen.getByText('L3 Memory Leak')).toBeTruthy();
+    expect(screen.queryByText('L1 Onboarding Question')).toBeNull();
+
+    // Search & Breached/At-Risk toggle
+    fireEvent.click(screen.getByRole('button', { name: /All Tickets/i }));
+    fireEvent.click(screen.getByLabelText(/At Risk or Breached Only/i));
+    expect(screen.getByText('L3 Memory Leak')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(/At Risk or Breached Only/i));
+    fireEvent.change(screen.getByPlaceholderText('Search queue...'), { target: { value: 'Memory' } });
+    expect(screen.queryByText('L1 Onboarding Question')).toBeNull();
+    expect(screen.getByText('L3 Memory Leak')).toBeTruthy();
   });
 });

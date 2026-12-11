@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { AppProvider, useApp } from './context/AppContext';
 import { AppLayout } from './components/layout/AppLayout';
 import { AppPageId, hasRoleAccessToPage } from './services/rbac';
+import { clearTicketingStorage } from './services/storage';
 
 // Lazy-loaded route pages for on-demand bundle splitting
 const LoginPage = React.lazy(() => import('./pages/LoginPage').then(m => ({ default: m.LoginPage })));
@@ -14,6 +15,7 @@ const IssuesPage = React.lazy(() => import('./pages/IssuesPage').then(m => ({ de
 const IssueDetailPage = React.lazy(() => import('./pages/IssueDetailPage').then(m => ({ default: m.IssueDetailPage })));
 const KanbanBoard = React.lazy(() => import('./pages/KanbanBoard').then(m => ({ default: m.KanbanBoard })));
 const BacklogPage = React.lazy(() => import('./pages/BacklogPage').then(m => ({ default: m.BacklogPage })));
+const EpicsPage = React.lazy(() => import('./pages/EpicsPage').then(m => ({ default: m.EpicsPage })));
 const SupportCenterPage = React.lazy(() => import('./pages/SupportCenterPage').then(m => ({ default: m.SupportCenterPage })));
 const ReportsPage = React.lazy(() => import('./pages/ReportsPage').then(m => ({ default: m.ReportsPage })));
 const ProjectsPage = React.lazy(() => import('./pages/ProjectsPage').then(m => ({ default: m.ProjectsPage })));
@@ -56,8 +58,12 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
 };
 
 // Route guard for public-only screens like login
-const PublicOnlyRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const PublicOnlyRoute: React.FC<{ children: React.ReactNode; returnToRequestedPage?: boolean }> = ({
+  children,
+  returnToRequestedPage,
+}) => {
   const { isAuthenticated, isAuthLoading } = useApp();
+  const location = useLocation();
 
   if (isAuthLoading) {
     return (
@@ -70,7 +76,8 @@ const PublicOnlyRoute: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }
 
   if (isAuthenticated) {
-    return <Navigate to="/" replace />;
+    const destination = returnToRequestedPage ? location.state?.from : undefined;
+    return <Navigate to={destination || '/'} replace />;
   }
   return <>{children}</>;
 };
@@ -87,7 +94,7 @@ const RoleRoute: React.FC<{
     return <AccessDeniedPage pageId={pageId} />;
   }
 
-  return <>{children}</>;
+  return <React.Fragment key={currentUser.id}>{children}</React.Fragment>;
 };
 
 interface ErrorBoundaryProps {
@@ -119,7 +126,7 @@ class RootErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundar
 
   handleResetStorage = () => {
     try {
-      localStorage.clear();
+      clearTicketingStorage();
       window.location.href = '/login';
     } catch {
       window.location.reload();
@@ -173,7 +180,7 @@ export default function App() {
             <Route
               path="/login"
               element={
-                <PublicOnlyRoute>
+                <PublicOnlyRoute returnToRequestedPage>
                   <LoginPage />
                 </PublicOnlyRoute>
               }
@@ -212,7 +219,7 @@ export default function App() {
                         <Route path="/issues/:id" element={<RoleRoute pageId="issues"><IssueDetailPage /></RoleRoute>} />
                         <Route path="/board" element={<RoleRoute pageId="board"><KanbanBoard /></RoleRoute>} />
                         <Route path="/backlog" element={<RoleRoute pageId="backlog"><BacklogPage /></RoleRoute>} />
-                        <Route path="/epics" element={<RoleRoute pageId="backlog"><BacklogPage /></RoleRoute>} />
+                        <Route path="/epics" element={<RoleRoute pageId="epics"><EpicsPage /></RoleRoute>} />
                         <Route path="/support" element={<RoleRoute pageId="support"><SupportCenterPage /></RoleRoute>} />
                         <Route path="/reports" element={<RoleRoute pageId="reports"><ReportsPage /></RoleRoute>} />
                         <Route path="/projects" element={<RoleRoute pageId="projects"><ProjectsPage /></RoleRoute>} />

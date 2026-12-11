@@ -86,6 +86,7 @@ describe('SecurityMiddleware', () => {
 
     middleware.use(mockRequest as Request, mockResponse as Response, nextFunction);
     expect(mockResponse.status).toHaveBeenCalledWith(429);
+    expect(Number(headers['Retry-After'])).toBeGreaterThanOrEqual(1);
     expect(nextFunction).toHaveBeenCalledTimes(20);
   });
 

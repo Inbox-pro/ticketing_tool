@@ -14,7 +14,7 @@ export const options = {
 export default function () {
   const loginUrl = `${BASE_URL}/auth/login`;
   const payload = JSON.stringify({
-    email: AUTH_CREDENTIALS.admin.email,
+    emailOrId: AUTH_CREDENTIALS.admin.emailOrId,
     password: AUTH_CREDENTIALS.admin.password,
   });
 

@@ -139,7 +139,7 @@ export interface Epic {
   summary?: string;
   color: string;
   status: 'To Do' | 'In Progress' | 'Done';
-  dueDate?: string;
+  dueDate?: string | null;
 }
 
 export interface Notification {

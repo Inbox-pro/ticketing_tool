@@ -16,7 +16,7 @@ export function setup() {
   const loginRes = http.post(
     `${BASE_URL}/auth/login`,
     JSON.stringify({
-      email: AUTH_CREDENTIALS.admin.email,
+      emailOrId: AUTH_CREDENTIALS.admin.emailOrId,
       password: AUTH_CREDENTIALS.admin.password,
     }),
     { headers: { 'Content-Type': 'application/json' } }
@@ -57,12 +57,12 @@ export default function (data) {
     priority: 'Medium',
     type: 'Bug',
     projectId: 'proj-1',
-    supportTier: 'L1',
+    supportLevel: 'L1',
   });
 
   const createRes = http.post(`${BASE_URL}/issues`, createPayload, { headers });
   check(createRes, {
-    'create issue status 201 or 200': (r) => r.status === 201 || r.status === 200 || r.status === 400,
+    'create issue status 201 or 200': (r) => r.status === 201 || r.status === 200,
   });
 
   sleep(1);

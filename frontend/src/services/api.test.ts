@@ -143,6 +143,19 @@ describe('Frontend API Service Layer', () => {
       expect((await authApi.resetPassword('tok', 'Pass123!', 'Pass123!')).message).toBe('Reset done');
     });
 
+    it('loads later directory pages without duplicating accounts', async () => {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(mockJsonResponse({ data: [{ id: 'u1' }], totalPages: 2 }))
+        .mockResolvedValueOnce(mockJsonResponse({ data: [{ id: 'u1' }, { id: 'u2' }], totalPages: 2 }));
+      globalThis.fetch = fetchMock as any;
+
+      expect((await usersApi.listUsers()).map(user => user.id)).toEqual(['u1', 'u2']);
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url, 'http://localhost').search)).toEqual([
+        '?limit=200',
+        '?limit=200&page=2',
+      ]);
+    });
+
     it('handles usersApi list, get, create, update, delete, changePassword', async () => {
       const fetchMock = vi
         .fn()
@@ -269,6 +282,8 @@ describe('Frontend API Service Layer', () => {
           });
         }
         if (url.includes('/issues?')) {
+          const params = new URL(url, 'http://localhost').searchParams;
+          expect(params.get('includeTotal')).toBe(params.has('search') ? 'false' : null);
           return mockJsonResponse({ data: [{ id: 'INB-1', status: 'To_Do', type: 'Sub_task' }] });
         }
         if (url.includes('/epics') && !url.includes('/issues/') && (!opts?.method || opts.method === 'GET')) {
@@ -285,6 +300,7 @@ describe('Frontend API Service Layer', () => {
       globalThis.fetch = fetchMock as any;
 
       expect((await issuesApi.listIssues({ projectId: 'INB', status: 'Open', assigneeId: 'u1', search: 'bug' }))[0].status).toBe('To Do');
+      expect(await issuesApi.listIssues()).toHaveLength(1);
       expect((await issuesApi.getIssue('INB-1')).status).toBe('In Progress');
       expect((await issuesApi.createIssue({ title: 'X' })).type).toBe('Sub-task');
       expect((await issuesApi.updateIssue('INB-1', { title: 'Y' })).id).toBe('res-1');

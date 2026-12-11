@@ -55,15 +55,9 @@ describe('JwtStrategy', () => {
     await expect(strategy.validate(validPayload)).rejects.toThrow(UnauthorizedException);
   });
 
-  it('should fall back to token payload claims only when database lookup throws', async () => {
+  it('does not authenticate stale token claims when the user lookup fails', async () => {
     mockPrisma.user.findUnique.mockRejectedValue(new Error('DB connection unavailable'));
 
-    const result = await strategy.validate(validPayload);
-    expect(result).toEqual({
-      id: 'user-1',
-      email: 'admin@test.com',
-      role: 'Admin',
-      supportLevels: ['L1', 'L2'],
-    });
+    await expect(strategy.validate(validPayload)).rejects.toThrow('DB connection unavailable');
   });
 });

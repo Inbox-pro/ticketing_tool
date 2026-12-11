@@ -179,9 +179,23 @@ describe('KanbanService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    it('should reject cross-project or missing targetSprintId when moving an issue', async () => {
+      prisma.issue.findUnique.mockResolvedValueOnce({ ...existingIssue, projectId: 'proj-1' });
+      prisma.sprint.findUnique.mockResolvedValueOnce(null);
+      await expect(
+        service.moveIssue('INB-1001', { status: 'In Progress' as any, targetSprintId: 'missing-sprint' }),
+      ).rejects.toThrow(BadRequestException);
+
+      prisma.issue.findUnique.mockResolvedValueOnce({ ...existingIssue, projectId: 'proj-1' });
+      prisma.sprint.findUnique.mockResolvedValueOnce({ id: 'sprint-other', projectId: 'proj-2' });
+      await expect(
+        service.moveIssue('INB-1001', { status: 'In Progress' as any, targetSprintId: 'sprint-other' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
     it('should move issue to target status and connect or disconnect sprint cleanly', async () => {
       prisma.issue.findUnique.mockResolvedValue({ ...existingIssue });
-      prisma.sprint.findUnique.mockResolvedValue({ id: 'sprint-2' });
+      prisma.sprint.findUnique.mockResolvedValue({ id: 'sprint-2', projectId: 'proj-1' });
       prisma.user.findUnique.mockResolvedValue({ id: 'user-1' });
       prisma.issue.update.mockResolvedValue({ ...existingIssue, status: IssueStatus.In_Progress });
 

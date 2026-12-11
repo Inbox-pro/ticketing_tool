@@ -17,8 +17,6 @@ import {
   Download, 
   Upload, 
   RotateCcw, 
-  Eye, 
-  EyeOff, 
   Lock, 
   Building, 
   Layers, 
@@ -38,7 +36,7 @@ import {
   Send
 } from 'lucide-react';
 import { exportAllDataAsJSON, importDataFromJSON, resetAllDataToSeed } from '../services/storage';
-import { systemApi, notificationsApi, SystemHealth, SystemInfo } from '../services/api';
+import { systemApi, notificationsApi, tokenStorage, SystemHealth, SystemInfo } from '../services/api';
 import { ConfirmModal } from '../components/common/ConfirmModal';
 import { InboxLogo } from '../components/common/InboxLogo';
 import { 
@@ -71,9 +69,10 @@ export const AdminPanelPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'users' | 'permissions' | 'sla' | 'audit' | 'system'>('users');
 
   // Role Permissions (RBAC) state
-  const [rolePermissions, setRolePermissions] = useState<Record<AppPageId, UserRole[]>>(() => {
-    return (settings.rolePageAccess as Record<AppPageId, UserRole[]>) || { ...DEFAULT_ROLE_PAGE_ACCESS };
-  });
+  const [rolePermissionDraft, setRolePermissions] = useState<Record<AppPageId, UserRole[]> | null>(null);
+  const savedRolePermissions = (settings.rolePageAccess as Record<AppPageId, UserRole[]>) || DEFAULT_ROLE_PAGE_ACCESS;
+  const rolePermissions = rolePermissionDraft ?? savedRolePermissions;
+  const [isSavingPermissions, setIsSavingPermissions] = useState(false);
   const [selectedRoleForInspector, setSelectedRoleForInspector] = useState<UserRole>('Support Agent');
   const [permissionViewMode, setPermissionViewMode] = useState<'matrix' | 'inspector'>('matrix');
   const [searchPageTerm, setSearchPageTerm] = useState<string>('');
@@ -86,13 +85,14 @@ export const AdminPanelPage: React.FC = () => {
       return;
     }
     setRolePermissions(prev => {
-      const currentList = prev[pageId] || DEFAULT_ROLE_PAGE_ACCESS[pageId] || [];
+      const draft = prev ?? savedRolePermissions;
+      const currentList = draft[pageId] || DEFAULT_ROLE_PAGE_ACCESS[pageId] || [];
       const hasAccess = currentList.includes(role);
       const nextList = hasAccess
         ? currentList.filter(r => r !== role)
         : [...currentList, role];
       return {
-        ...prev,
+        ...draft,
         [pageId]: nextList,
       };
     });
@@ -101,7 +101,7 @@ export const AdminPanelPage: React.FC = () => {
   const handleGrantAllForRole = (role: UserRole) => {
     if (role === 'Admin') return;
     setRolePermissions(prev => {
-      const next = { ...prev };
+      const next = { ...(prev ?? savedRolePermissions) };
       PAGE_DEFINITIONS.forEach(p => {
         const cur = next[p.id] || DEFAULT_ROLE_PAGE_ACCESS[p.id] || [];
         if (!cur.includes(role)) {
@@ -119,7 +119,7 @@ export const AdminPanelPage: React.FC = () => {
       return;
     }
     setRolePermissions(prev => {
-      const next = { ...prev };
+      const next = { ...(prev ?? savedRolePermissions) };
       PAGE_DEFINITIONS.forEach(p => {
         const cur = next[p.id] || DEFAULT_ROLE_PAGE_ACCESS[p.id] || [];
         next[p.id] = cur.filter(r => r !== role);
@@ -129,25 +129,27 @@ export const AdminPanelPage: React.FC = () => {
     addToast('Permissions Updated', `All optional pages revoked from ${role}. Remember to click Save.`, 'info');
   };
 
-  const handleSaveRolePermissions = () => {
-    updateSettings({
-      rolePageAccess: rolePermissions,
-    });
-    addToast('Permissions Saved', 'GoldMine Role-Based Access Control matrix successfully updated.', 'success');
-  };
-
-  const handleResetRolePermissions = () => {
-    setRolePermissions({ ...DEFAULT_ROLE_PAGE_ACCESS });
-    updateSettings({
-      rolePageAccess: { ...DEFAULT_ROLE_PAGE_ACCESS },
-    });
-    addToast('Permissions Reset', 'Role permissions restored to default standard.', 'info');
+  const persistRolePermissions = async (permissions: Record<AppPageId, UserRole[]>, restore = false) => {
+    setIsSavingPermissions(true);
+    try {
+      const saved = await updateSettings({ rolePageAccess: permissions });
+      if (!saved) throw new Error('The server did not save the role permissions.');
+      setRolePermissions(current => current === rolePermissionDraft ? null : current);
+      if (restore) {
+        addToast('Permissions Reset', 'Role permissions restored to defaults.', 'info');
+      } else {
+        addToast('Permissions Saved', 'Role permissions updated.', 'success');
+      }
+    } catch {
+      addToast('Permissions Update Failed', 'The server did not save the role permissions. Try again.', 'error');
+    } finally {
+      setIsSavingPermissions(false);
+    }
   };
 
   // Password editing state
   const [editingPasswordUserId, setEditingPasswordUserId] = useState<string | null>(null);
   const [newPasswordInput, setNewPasswordInput] = useState<string>('');
-  const [showUserPasswords, setShowUserPasswords] = useState<{ [userId: string]: boolean }>({});
 
   // User edit / add modal state
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState<boolean>(false);
@@ -156,7 +158,7 @@ export const AdminPanelPage: React.FC = () => {
   const [userEmail, setUserEmail] = useState<string>('');
   const [userRole, setUserRole] = useState<UserRole>('Support Agent');
   const [userDept, setUserDept] = useState<string>('Customer Support');
-  const [userPassword, setUserPassword] = useState<string>('welcome123');
+  const [userPassword, setUserPassword] = useState<string>('');
   const [userSupportLevels, setUserSupportLevels] = useState<SupportLevel[]>(['L1']);
 
   // SLA state
@@ -220,10 +222,6 @@ export const AdminPanelPage: React.FC = () => {
   // File import ref
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
-  const togglePasswordVisibility = (userId: string) => {
-    setShowUserPasswords(prev => ({ ...prev, [userId]: !prev[userId] }));
-  };
-
   const handleSavePassword = async (userId: string) => {
     if (!newPasswordInput.trim() || newPasswordInput.trim().length < 8) {
       addToast('Error', 'Password must be at least 8 characters long.', 'error');
@@ -242,7 +240,7 @@ export const AdminPanelPage: React.FC = () => {
     setUserEmail('');
     setUserRole('Support Agent');
     setUserDept('Customer Support');
-    setUserPassword('welcome123');
+    setUserPassword('');
     setUserSupportLevels(['L1']);
     setIsAddUserModalOpen(true);
   };
@@ -253,7 +251,7 @@ export const AdminPanelPage: React.FC = () => {
     setUserEmail(u.email);
     setUserRole(u.role);
     setUserDept(u.department);
-    setUserPassword(u.password || 'password123');
+    setUserPassword('');
     setUserSupportLevels([...u.supportLevels]);
     setIsAddUserModalOpen(true);
   };
@@ -277,7 +275,7 @@ export const AdminPanelPage: React.FC = () => {
         setIsAddUserModalOpen(false);
       }
     } else {
-      if (userPassword.trim() && userPassword.trim().length < 8) {
+      if (userPassword.trim().length < 8) {
         addToast('Validation', 'Password must be at least 8 characters long.', 'error');
         return;
       }
@@ -286,7 +284,7 @@ export const AdminPanelPage: React.FC = () => {
         email: userEmail.trim(),
         role: userRole,
         department: userDept.trim(),
-        password: userPassword.trim() || 'welcome123',
+        password: userPassword.trim(),
         supportLevels: userSupportLevels,
         avatar: `https://images.unsplash.com/photo-${1534528741775 + users.length}?w=150&auto=format&fit=crop&q=80`,
         timezone: 'UTC+05:30 (IST)',
@@ -304,9 +302,16 @@ export const AdminPanelPage: React.FC = () => {
     );
   };
 
-  const handleSaveSLA = (e: React.FormEvent) => {
+  const handleSaveSLA = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateSettings({
+    const initialPercent = settings.slaSettings?.warningThresholdPercent ?? 75;
+    const preservedWarningHours =
+      Number(warningThreshold) === initialPercent &&
+      settings.slaSettings?.warningThresholdHours !== undefined
+        ? settings.slaSettings.warningThresholdHours
+        : Math.max(1, Math.round(Number(l1Resp) * (Number(warningThreshold) / 100)));
+
+    const saved = await updateSettings({
       slaSettings: {
         l1ResponseHours: Number(l1Resp),
         l1ResolutionHours: Number(l1Reso),
@@ -314,11 +319,15 @@ export const AdminPanelPage: React.FC = () => {
         l2ResolutionHours: Number(l2Reso),
         l3ResponseHours: Number(l3Resp),
         l3ResolutionHours: Number(l3Reso),
-        warningThresholdHours: Math.max(1, Math.round(Number(l1Resp) * (Number(warningThreshold) / 100))),
+        warningThresholdHours: preservedWarningHours,
         warningThresholdPercent: Number(warningThreshold),
       }
     });
-    addToast('SLA Rules Saved', 'System-wide SLA escalation policies updated.', 'success');
+    if (saved) {
+      addToast('SLA Rules Saved', 'System-wide SLA escalation policies updated.', 'success');
+    } else {
+      addToast('SLA Rules Update Failed', 'Could not persist SLA policies to server.', 'error');
+    }
   };
 
   const handleExport = async () => {
@@ -378,10 +387,19 @@ export const AdminPanelPage: React.FC = () => {
   };
 
   const handleResetData = async () => {
+    const hasToken = Boolean(tokenStorage.getToken());
     try {
       await systemApi.resetFactory();
-    } catch (err) {
-      console.warn('[AdminPanel] Backend resetFactory failed, falling back to local reset:', err);
+    } catch (err: any) {
+      console.warn('[AdminPanel] Backend resetFactory failed:', err);
+      if (hasToken) {
+        addToast(
+          'Reset Failed',
+          err?.message || 'Factory database reset failed or is disabled in production.',
+          'error',
+        );
+        return;
+      }
     }
     resetAllDataToSeed();
     window.location.reload();
@@ -576,7 +594,6 @@ export const AdminPanelPage: React.FC = () => {
                   ) : (
                     users.map(u => {
                       const isEditingPass = editingPasswordUserId === u.id;
-                      const isVisible = !!showUserPasswords[u.id];
 
                     return (
                       <tr key={u.id} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-850/40 transition">
@@ -634,7 +651,7 @@ export const AdminPanelPage: React.FC = () => {
                           {isEditingPass ? (
                             <div className="flex items-center gap-1.5">
                               <input
-                                type="text"
+                                type="password"
                                 value={newPasswordInput}
                                 onChange={e => setNewPasswordInput(e.target.value)}
                                 placeholder="New password"
@@ -663,22 +680,11 @@ export const AdminPanelPage: React.FC = () => {
                             </div>
                           ) : (
                             <div className="flex items-center gap-2">
-                              <span className="font-mono text-xs text-zinc-700 dark:text-zinc-300">
-                                {isVisible ? (u.password || 'password123') : '••••••••'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => togglePasswordVisibility(u.id)}
-                                className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
-                                title={isVisible ? 'Hide Password' : 'Show Password'}
-                              >
-                                {isVisible ? <EyeOff size={13} /> : <Eye size={13} />}
-                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
                                   setEditingPasswordUserId(u.id);
-                                  setNewPasswordInput(u.password || 'password123');
+                                  setNewPasswordInput('');
                                 }}
                                 className="text-blue-600 dark:text-blue-400 hover:underline text-[11px] flex items-center gap-0.5 ml-1"
                               >
@@ -763,7 +769,8 @@ export const AdminPanelPage: React.FC = () => {
             <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
-                onClick={handleResetRolePermissions}
+                onClick={() => void persistRolePermissions(DEFAULT_ROLE_PAGE_ACCESS, true)}
+                disabled={isSavingPermissions}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-xs font-medium transition"
                 title="Restore default GoldMine permissions"
               >
@@ -772,7 +779,8 @@ export const AdminPanelPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={handleSaveRolePermissions}
+                onClick={() => void persistRolePermissions(rolePermissions)}
+                disabled={isSavingPermissions}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
               >
                 <Save size={14} />
@@ -1667,7 +1675,7 @@ export const AdminPanelPage: React.FC = () => {
                   Account Password
                 </label>
                 <input
-                  type="text"
+                  type="password"
                   value={userPassword}
                   onChange={e => setUserPassword(e.target.value)}
                   placeholder="Set account password"

@@ -56,6 +56,19 @@ describe('NotificationsService', () => {
 
       const result = await service.findAllForUser('user-1');
       expect(result).toEqual([mockNotification]);
+      expect(prisma.notification.findMany).toHaveBeenCalledWith({
+        where: { userId: 'user-1' },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      // Verify optional pagination bounds when requested explicitly
+      await service.findAllForUser('user-1', { limit: 25, offset: 100 });
+      expect(prisma.notification.findMany).toHaveBeenLastCalledWith({
+        where: { userId: 'user-1' },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+        skip: 100,
+      });
 
       const countRes = await service.getUnreadCount('user-1');
       expect(countRes).toEqual({ count: 4 });

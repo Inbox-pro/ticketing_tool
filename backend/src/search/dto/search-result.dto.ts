@@ -131,8 +131,8 @@ export interface SearchCategorizedData {
 export interface SearchPaginationMeta {
   page: number;
   limit: number;
-  total: number;
-  totalPages: number;
+  total?: number;
+  totalPages?: number;
 }
 
 export interface SearchResponseDto {
@@ -140,10 +140,10 @@ export interface SearchResponseDto {
   message: string;
   data: {
     query: string;
-    total: number;
+    total?: number;
     page: number;
     limit: number;
-    totalPages: number;
+    totalPages?: number;
     results: UnifiedSearchResultItem[];
     categorized: SearchCategorizedData;
     issues: IssueSearchResult[];
@@ -154,7 +154,7 @@ export interface SearchResponseDto {
     pagination: SearchPaginationMeta;
   };
   query: string;
-  totalCount: number;
+  totalCount?: number;
   issues: IssueSearchResult[];
   projects: ProjectSearchResult[];
   epics: EpicSearchResult[];

@@ -3,7 +3,9 @@ import {
   UnauthorizedException,
   BadRequestException,
   Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
@@ -45,106 +47,6 @@ export interface ResetPasswordResponse {
   message: string;
 }
 
-// Fallback seed accounts for development environments where PostgreSQL is not yet populated
-const SEED_USERS: Array<SafeUser & { passwordPlain: string }> = [
-  {
-    id: 'user-1',
-    name: 'Tejas Chauhan',
-    email: 'tejas@inbox.GoldMine.io',
-    passwordPlain: 'admin123',
-    role: UserRole.Admin,
-    department: 'Engineering & Operations',
-    supportLevels: [SupportLevel.L1, SupportLevel.L2, SupportLevel.L3],
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-    timezone: 'UTC+05:30 (IST)',
-    status: UserStatus.Active,
-  },
-  {
-    id: 'user-2',
-    name: 'Rahul Sharma',
-    email: 'rahul.s@inbox.GoldMine.io',
-    passwordPlain: 'support123',
-    role: UserRole.Support_Agent,
-    department: 'Customer Support',
-    supportLevels: [SupportLevel.L1],
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-    timezone: 'UTC+05:30 (IST)',
-    status: UserStatus.Active,
-  },
-  {
-    id: 'user-3',
-    name: 'Priya Patel',
-    email: 'priya.p@inbox.GoldMine.io',
-    passwordPlain: 'tech123',
-    role: UserRole.Technical,
-    department: 'Technical Operations',
-    supportLevels: [SupportLevel.L2],
-    avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150&auto=format&fit=crop&q=80',
-    timezone: 'UTC+05:30 (IST)',
-    status: UserStatus.Active,
-  },
-  {
-    id: 'user-4',
-    name: 'Amit Shah',
-    email: 'amit.shah@inbox.GoldMine.io',
-    passwordPlain: 'engineer123',
-    role: UserRole.Engineer,
-    department: 'Core Platform Engineering',
-    supportLevels: [SupportLevel.L3],
-    avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80',
-    timezone: 'UTC+05:30 (IST)',
-    status: UserStatus.Active,
-  },
-  {
-    id: 'user-5',
-    name: 'Neha Mehta',
-    email: 'neha.m@inbox.GoldMine.io',
-    passwordPlain: 'support123',
-    role: UserRole.Support_Agent,
-    department: 'Customer Support',
-    supportLevels: [SupportLevel.L1],
-    avatar: 'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=150&auto=format&fit=crop&q=80',
-    timezone: 'UTC+05:30 (IST)',
-    status: UserStatus.Away,
-  },
-  {
-    id: 'user-6',
-    name: 'Vivek Joshi',
-    email: 'vivek.j@inbox.GoldMine.io',
-    passwordPlain: 'engineer123',
-    role: UserRole.Engineer,
-    department: 'Backend Infrastructure',
-    supportLevels: [SupportLevel.L3],
-    avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80',
-    timezone: 'UTC+05:30 (IST)',
-    status: UserStatus.Active,
-  },
-  {
-    id: 'user-7',
-    name: 'Ananya Roy',
-    email: 'ananya.r@inbox.GoldMine.io',
-    passwordPlain: 'qa123',
-    role: UserRole.QA,
-    department: 'Quality Assurance',
-    supportLevels: [SupportLevel.L1, SupportLevel.L2],
-    avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80',
-    timezone: 'UTC+05:30 (IST)',
-    status: UserStatus.Active,
-  },
-  {
-    id: 'user-8',
-    name: 'Vikram Rao',
-    email: 'vikram.r@inbox.GoldMine.io',
-    passwordPlain: 'pm123',
-    role: UserRole.Project_Manager,
-    department: 'Product Delivery',
-    supportLevels: [SupportLevel.L1],
-    avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80',
-    timezone: 'UTC+05:30 (IST)',
-    status: UserStatus.Offline,
-  },
-];
-
 // Password reset token TTL in milliseconds (1 hour)
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
 
@@ -157,6 +59,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
+    private readonly config: ConfigService,
   ) {}
 
   /**
@@ -164,74 +67,39 @@ export class AuthService {
    */
   async login(dto: LoginDto): Promise<LoginResponse> {
     const identifier = dto.emailOrId.trim();
-    let userRecord: (SafeUser & { password?: string }) | null = null;
-    let passwordMatched = false;
+    const dbUser = await this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { email: { equals: identifier.toLowerCase(), mode: 'insensitive' } },
+          { id: identifier },
+        ],
+      },
+    });
 
-    // 1. Primary: Query PostgreSQL through Prisma ORM
-    try {
-      const dbUser = await this.prisma.user.findFirst({
-        where: {
-          OR: [
-            { email: { equals: identifier.toLowerCase(), mode: 'insensitive' } },
-            { id: identifier },
-          ],
-        },
-      });
-
-      if (dbUser) {
-        // Verify bcrypt hash
-        if (dbUser.password.startsWith('$2b$') || dbUser.password.startsWith('$2a$')) {
-          passwordMatched = await bcrypt.compare(dto.password, dbUser.password);
-        } else {
-          // If password was stored in plaintext, check equality and re-hash
-          passwordMatched = dbUser.password === dto.password;
-        }
-
-        if (passwordMatched) {
-          // If user was offline, transition presence status to Active upon successful login
-          if (dbUser.status === UserStatus.Offline) {
-            try {
-              await this.prisma.user.update({
-                where: { id: dbUser.id },
-                data: { status: UserStatus.Active },
-              });
-              dbUser.status = UserStatus.Active;
-            } catch {
-              // Gracefully continue even if presence update fails
-            }
-          }
-          const { password, ...safe } = dbUser;
-          userRecord = safe;
-        }
-      }
-    } catch (err) {
-      if (err instanceof UnauthorizedException) throw err;
-      this.logger.warn(`Database query during login failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-
-    // 2. Fallback: If not found in DB or DB is offline, match against known seed user accounts
-    if (!userRecord) {
-      const seedMatch = SEED_USERS.find(
-        (u) =>
-          u.id === identifier ||
-          u.email.toLowerCase() === identifier.toLowerCase(),
-      );
-
-      if (seedMatch) {
-        const isMatch = dto.password === seedMatch.passwordPlain;
-        if (isMatch) {
-          passwordMatched = true;
-          const { passwordPlain, ...safe } = seedMatch;
-          userRecord = safe;
-        }
-      }
-    }
-
-    if (!userRecord || !passwordMatched) {
+    if (!dbUser) {
       throw new UnauthorizedException('Invalid credentials. Please verify your email/ID and password.');
     }
 
-    // 3. Issue stateless JWT signed with JWT_SECRET
+    const isBcryptHash = dbUser.password.startsWith('$2b$') || dbUser.password.startsWith('$2a$');
+    const passwordMatched = isBcryptHash
+      ? await bcrypt.compare(dto.password, dbUser.password)
+      : dbUser.password === dto.password;
+    if (!passwordMatched) {
+      throw new UnauthorizedException('Invalid credentials. Please verify your email/ID and password.');
+    }
+
+    if (dbUser.status === UserStatus.Offline) {
+      try {
+        await this.prisma.user.update({
+          where: { id: dbUser.id },
+          data: { status: UserStatus.Active },
+        });
+        dbUser.status = UserStatus.Active;
+      } catch {
+        // Presence updates are best-effort after successful authentication.
+      }
+    }
+    const { password, ...userRecord } = dbUser;
     const payload = {
       sub: userRecord.id,
       email: userRecord.email,
@@ -250,29 +118,14 @@ export class AuthService {
    * Retrieves profile of current authenticated user by id.
    */
   async getMe(userId: string): Promise<SafeUser> {
-    try {
-      const dbUser = await this.prisma.user.findUnique({
-        where: { id: userId },
-      });
-
-      if (dbUser) {
-        const { password, ...safe } = dbUser;
-        return safe;
-      }
-    } catch (err) {
-      this.logger.warn(`Database lookup for user ${userId} failed: ${err instanceof Error ? err.message : String(err)}`);
+    const dbUser = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!dbUser) {
+      throw new UnauthorizedException('User account could not be found.');
     }
 
-    // Fallback to seed account if DB is unavailable
-    const seed = SEED_USERS.find((u) => u.id === userId);
-    if (seed) {
-      const { passwordPlain, ...safe } = seed;
-      return safe;
-    }
-
-    throw new UnauthorizedException('User account could not be found.');
+    const { password, ...safe } = dbUser;
+    return safe;
   }
-
   /**
    * Acknowledges client logout.
    */
@@ -283,64 +136,59 @@ export class AuthService {
     };
   }
 
-  /**
-   * POST /api/auth/forgot-password
-   *
-   * Initiates a password reset flow.
-   * - Always returns the same generic message to prevent user enumeration.
-   * - Stores a hashed reset token in the DB with a 1-hour TTL.
-   * - In a real production system this would send an email; here we log the
-   *   plaintext token to the server console so developers can test the flow
-   *   without a configured mailer. The response body NEVER reveals the token.
-   */
   async forgotPassword(dto: ForgotPasswordDto): Promise<ForgotPasswordResponse> {
-    const genericMessage =
-      'If an account exists for that email address, a password-reset link has been sent.';
+    const apiKey = this.config.get<string>('RESEND_API_KEY')?.trim();
+    const from = this.config.get<string>('PASSWORD_RESET_FROM')?.trim();
+    const resetUrl = this.config.get<string>('PASSWORD_RESET_URL')?.trim();
+    const link = URL.canParse(resetUrl ?? '') ? new URL(resetUrl!) : undefined;
+    if (!apiKey || !from || link?.protocol !== 'https:' || link.username || link.password) {
+      throw new ServiceUnavailableException('Password recovery is temporarily unavailable.');
+    }
 
-    try {
-      const user = await this.prisma.user.findFirst({
-        where: { email: { equals: dto.email.toLowerCase().trim(), mode: 'insensitive' } },
-      });
+    // A neutral response avoids disclosing account existence or implying delivery.
+    const response = {
+      message: 'If the address is registered and delivery succeeds, a reset link will arrive by email.',
+    };
+    const user = await this.prisma.user.findFirst({
+      where: { email: { equals: dto.email.toLowerCase().trim(), mode: 'insensitive' } },
+    });
+    if (!user) return response;
 
-      if (!user) {
-        // Do NOT reveal whether the email is registered
-        return { message: genericMessage };
-      }
-
-      // Generate a cryptographically random token (32 bytes → 64 hex chars)
-      const rawToken = crypto.randomBytes(32).toString('hex');
-      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-      const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
-
-      // Invalidate any previous unused tokens for this user
-      await this.prisma.passwordResetToken.updateMany({
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+    await this.prisma.$transaction(async (tx) => {
+      // Serialize token replacement for this user across concurrent requests.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${user.id}), 1)`;
+      await tx.passwordResetToken.updateMany({
         where: { userId: user.id, used: false },
         data: { used: true },
       });
+      await tx.passwordResetToken.create({ data: { userId: user.id, tokenHash, expiresAt } });
+    });
 
-      // Store the hashed token
-      await this.prisma.passwordResetToken.create({
-        data: {
-          userId: user.id,
-          tokenHash,
-          expiresAt,
-        },
+    link.searchParams.set('token', rawToken);
+    try {
+      const delivery = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from,
+          to: [user.email],
+          subject: 'Reset your ticketing workspace password',
+          text: 'Open this link within one hour to reset your password: ' + link,
+        }),
+        signal: AbortSignal.timeout(8000),
       });
-
-      // In production this token is dispatched to the user over secure SMTP/TLS.
-      if (process.env.NODE_ENV !== 'production') {
-        this.logger.debug(
-          `[DEV ONLY] Password reset link generated for ${user.email} (token length: ${rawToken.length})`,
-        );
-      }
-    } catch (err) {
-      // Log internally, but always return the generic message
-      this.logger.error(
-        `forgotPassword error for ${dto.email}: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      if (!delivery.ok) throw new Error('Email provider rejected the request');
+    } catch {
+      this.logger.error('Password reset email submission failed.');
+      await this.prisma.passwordResetToken.updateMany({
+        where: { tokenHash, used: false },
+        data: { used: true },
+      }).catch(() => this.logger.error('Failed to invalidate undelivered reset token.'));
     }
-
-    return { message: genericMessage };
+    return response;
   }
 
   /**
@@ -380,18 +228,20 @@ export class AuthService {
       throw new BadRequestException('This reset link has expired (valid for 1 hour). Please request a new password reset.');
     }
 
-    // Hash the new password and update the user record
     const hashedPassword = await bcrypt.hash(dto.newPassword, SALT_ROUNDS);
 
-    await this.prisma.user.update({
-      where: { id: resetRecord.userId },
-      data: { password: hashedPassword },
-    });
-
-    // Mark the token as used
-    await this.prisma.passwordResetToken.update({
-      where: { tokenHash },
-      data: { used: true },
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.passwordResetToken.updateMany({
+        where: { tokenHash, used: false, expiresAt: { gte: new Date() } },
+        data: { used: true },
+      });
+      if (claimed.count !== 1) {
+        throw new BadRequestException('Invalid or expired reset link. Please request a new password reset.');
+      }
+      await tx.user.update({
+        where: { id: resetRecord.userId },
+        data: { password: hashedPassword },
+      });
     });
 
     this.logger.log(`Password reset successfully for user: ${resetRecord.user.email}`);

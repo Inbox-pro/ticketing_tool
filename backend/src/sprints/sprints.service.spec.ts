@@ -218,7 +218,7 @@ describe('SprintsService', () => {
       expect(sprint.progressPercentage).toBe(100);
     });
 
-    it('should get sprint issues (rejecting missing or completed sprint) and get sprint progress', async () => {
+    it('should get sprint issues (including completed sprints, rejecting missing) and get sprint progress', async () => {
       mockPrismaService.sprint.findUnique.mockResolvedValueOnce(null);
       await expect(service.getSprintIssues('missing')).rejects.toThrow(NotFoundException);
 
@@ -226,7 +226,8 @@ describe('SprintsService', () => {
         id: 's-done',
         status: SprintStatus.completed,
       });
-      await expect(service.getSprintIssues('s-done')).rejects.toThrow(BadRequestException);
+      mockPrismaService.issue.findMany.mockResolvedValueOnce([{ id: 'INB-done' }]);
+      expect(await service.getSprintIssues('s-done')).toEqual([{ id: 'INB-done' }]);
 
       mockPrismaService.sprint.findUnique.mockResolvedValueOnce({
         id: 's-act',
@@ -247,6 +248,40 @@ describe('SprintsService', () => {
   });
 
   describe('start & update', () => {
+    it.each(['create', 'start', 'update'] as const)(
+      'returns a conflict when a concurrent activation wins after the %s precheck',
+      async (operation) => {
+        const collision = new Prisma.PrismaClientKnownRequestError('Unique constraint', {
+          code: 'P2002',
+          clientVersion: 'test',
+          meta: { target: operation === 'create' ? ['projectId'] : 'Sprint_one_active_per_project_idx' },
+        });
+        mockPrismaService.sprint.findFirst.mockResolvedValueOnce(null);
+        if (operation === 'create') {
+          mockPrismaService.project.findFirst.mockResolvedValueOnce({ id: 'proj-1', name: 'Project' });
+          mockPrismaService.sprint.create.mockRejectedValueOnce(collision);
+        } else {
+          mockPrismaService.sprint.findUnique.mockResolvedValueOnce({
+            id: 's1', projectId: 'proj-1', status: SprintStatus.planned,
+          });
+          mockPrismaService.sprint.update.mockRejectedValueOnce(collision);
+        }
+
+        const activate = {
+          create: () => service.create({
+            name: 'Sprint', projectId: 'proj-1', status: SprintStatus.active,
+            startDate: '2026-12-01', endDate: '2026-12-15',
+          }),
+          start: () => service.start('s1'),
+          update: () => service.update('s1', { status: SprintStatus.active }),
+        };
+        await expect(activate[operation]())
+          .rejects.toThrow('Project already has an active sprint. Complete it first.');
+        expect(operation === 'create' ? mockPrismaService.sprint.create : mockPrismaService.sprint.update)
+          .toHaveBeenCalledTimes(1);
+      },
+    );
+
     it('should handle start() for missing, already active, completed, conflicting active, and valid sprints', async () => {
       mockPrismaService.sprint.findUnique.mockResolvedValueOnce(null);
       await expect(service.start('missing')).rejects.toThrow(NotFoundException);

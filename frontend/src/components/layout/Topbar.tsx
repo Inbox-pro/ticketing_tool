@@ -23,54 +23,70 @@ interface Props {
 }
 
 export const Topbar: React.FC<Props> = ({ onMobileMenuToggle }) => {
-  const { theme, toggleTheme, unreadNotificationCount, refreshNotifications } = useApp();
+  const { theme, toggleTheme, unreadNotificationCount, refreshNotifications, currentUser } = useApp();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const canCreateIssue = currentUser?.role !== 'Viewer';
 
   // Sync notifications on topbar mount
   useEffect(() => {
     refreshNotifications();
   }, [refreshNotifications]);
 
-  // Global hotkey: Cmd/Ctrl + K opens search
+  // Global hotkey: Cmd/Ctrl + K opens search; unmodified 'c' opens issue creator for permitted roles
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsSearchOpen(true);
+        return;
       }
-      if (e.key === 'c' && !['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) {
+      const target = e.target as HTMLElement | null;
+      const isEditingText =
+        !target ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+        target.isContentEditable;
+      if (
+        canCreateIssue &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'c' &&
+        !isEditingText
+      ) {
         e.preventDefault();
         setIsCreateOpen(true);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [canCreateIssue]);
 
   return (
     <>
-      <header className="sticky top-0 z-20 h-14 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between px-4 sm:px-6 transition-colors duration-150">
+      <header className="sticky top-0 z-20 h-14 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 px-2.5 sm:px-6 transition-colors duration-150">
         {/* Left: Mobile Toggle & Logo / Quick Search */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             onClick={onMobileMenuToggle}
-            className="lg:hidden p-1.5 rounded-lg text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
+            className="lg:hidden p-1.5 rounded-lg text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition shrink-0"
             aria-label="Toggle navigation menu"
           >
             <Menu size={20} />
           </button>
 
           {/* Mobile Logo */}
-          <Link to="/" className="lg:hidden flex items-center shrink-0">
-            <InboxLogo size="xs" showSubtitle={false} />
+          <Link to="/" className="lg:hidden flex items-center shrink-0" aria-label="Home">
+            <InboxLogo size="xs" iconOnly={true} className="min-[420px]:hidden" />
+            <InboxLogo size="xs" showSubtitle={false} className="hidden min-[420px]:inline-flex" />
           </Link>
 
           {/* Quick Search Bar trigger */}
           <button
             onClick={() => setIsSearchOpen(true)}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 text-zinc-500 dark:text-zinc-400 text-xs w-40 sm:w-64 md:w-80 transition border border-zinc-200/50 dark:border-zinc-800"
+            aria-label="Search issues and projects"
+            className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 text-zinc-500 dark:text-zinc-400 text-xs flex-1 min-w-0 max-w-[140px] sm:max-w-xs md:w-80 transition border border-zinc-200/50 dark:border-zinc-800"
           >
             <Search size={14} className="shrink-0 text-zinc-400" />
             <span className="truncate text-left flex-1">Search issues, projects...</span>
@@ -81,15 +97,18 @@ export const Topbar: React.FC<Props> = ({ onMobileMenuToggle }) => {
         </div>
 
         {/* Right: Actions, Docs, Theme, Notifications, User */}
-        <div className="flex items-center gap-2 sm:gap-2.5">
+        <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
           {/* Create Button */}
-          <button
-            onClick={() => setIsCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
-          >
-            <Plus size={15} className="stroke-[2.5]" />
-            <span className="hidden sm:inline">Create</span>
-          </button>
+          {canCreateIssue && (
+            <button
+              onClick={() => setIsCreateOpen(true)}
+              aria-label="Create"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
+            >
+              <Plus size={15} className="stroke-[2.5]" />
+              <span className="hidden sm:inline">Create</span>
+            </button>
+          )}
 
           {/* SLA Real-time Monitor Indicator */}
           <div className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 text-emerald-700 dark:text-emerald-400 text-[11px] font-medium">

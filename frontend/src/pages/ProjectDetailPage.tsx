@@ -91,7 +91,7 @@ export const ProjectDetailPage: React.FC = () => {
     if (!selectedLinkIssueId) return;
     try {
       await epicsApi.assignIssue(epicId, selectedLinkIssueId);
-      updateIssue(selectedLinkIssueId, { epicId });
+      updateIssue(selectedLinkIssueId, { epicId }, { skipRemoteSync: true });
       const list = await epicsApi.getEpicIssues(epicId);
       setEpicIssuesMap(prev => ({ ...prev, [epicId]: list }));
       setSelectedLinkIssueId('');
@@ -104,7 +104,7 @@ export const ProjectDetailPage: React.FC = () => {
   const handleUnlinkIssueFromEpic = async (epicId: string, issueId: string) => {
     try {
       await epicsApi.removeIssue(epicId, issueId);
-      updateIssue(issueId, { epicId: undefined });
+      updateIssue(issueId, { epicId: undefined }, { skipRemoteSync: true });
       const list = await epicsApi.getEpicIssues(epicId);
       setEpicIssuesMap(prev => ({ ...prev, [epicId]: list }));
       addToast('Issue Unlinked', 'Ticket unlinked from epic.', 'info');
@@ -136,10 +136,10 @@ export const ProjectDetailPage: React.FC = () => {
   const inProgressCount = projectIssues.filter(i => i.status === 'In Progress' || i.status === 'In Review' || i.status === 'Testing').length;
   const doneCount = projectIssues.filter(i => i.status === 'Resolved' || i.status === 'Closed').length;
 
-  const handleCreateEpic = (e: React.FormEvent) => {
+  const handleCreateEpic = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEpicName.trim()) return;
-    createEpic({
+    const created = await createEpic({
       projectId: project.id,
       name: newEpicName.trim(),
       description: newEpicSummary.trim() || newEpicName.trim(),
@@ -147,6 +147,7 @@ export const ProjectDetailPage: React.FC = () => {
       color: newEpicColor,
       status: 'To Do',
     });
+    if (!created) return;
     setNewEpicName('');
     setNewEpicSummary('');
     setIsCreateEpicOpen(false);

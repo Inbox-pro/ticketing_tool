@@ -4,8 +4,10 @@ import {
   BadRequestException,
   ConflictException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { ProjectStatus, IssueStatus, Prisma } from '@prisma/client';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
@@ -75,7 +77,10 @@ const safeUserSelect = {
 export class ProjectsService {
   private readonly logger = new Logger(ProjectsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly attachmentsService?: AttachmentsService,
+  ) {}
 
   // --------------------------------------------------------------------------
   // GET /api/projects
@@ -271,6 +276,11 @@ export class ProjectsService {
       select: { id: true },
     });
     const validMemberIds = validMembers.map(vm => vm.id);
+    if (validMemberIds.length < memberIdSet.size) {
+      const validSet = new Set(validMemberIds);
+      const missingIds = memberIds.filter(mid => !validSet.has(mid));
+      throw new BadRequestException(`Unknown project member ID(s): ${missingIds.join(', ')}.`);
+    }
 
     const created = await this.prisma.project.create({
       data: {
@@ -359,6 +369,11 @@ export class ProjectsService {
         where: { id: { in: Array.from(memberIdSet) } },
         select: { id: true },
       });
+      if (validMembers.length < memberIdSet.size) {
+        const validSet = new Set(validMembers.map(vm => vm.id));
+        const missingIds = Array.from(memberIdSet).filter(mid => !validSet.has(mid));
+        throw new BadRequestException(`Unknown project member ID(s): ${missingIds.join(', ')}.`);
+      }
 
       updateData.members = {
         set: validMembers.map(vm => ({ id: vm.id })),
@@ -405,9 +420,21 @@ export class ProjectsService {
       throw new NotFoundException(`Project with identifier ${id} not found.`);
     }
 
+    const projectAttachments =
+      this.attachmentsService && this.prisma.attachment?.findMany
+        ? await this.prisma.attachment.findMany({
+            where: { issue: { projectId: id } },
+            select: { id: true, filename: true },
+          })
+        : [];
+
     await this.prisma.project.delete({
       where: { id },
     });
+
+    if (this.attachmentsService && projectAttachments.length > 0) {
+      await this.attachmentsService.deleteFilesForIssue(projectAttachments);
+    }
 
     this.logger.log(`Project ${project.key} (${project.id}) permanently deleted.`);
 

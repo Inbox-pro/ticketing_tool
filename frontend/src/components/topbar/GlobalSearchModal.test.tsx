@@ -66,9 +66,41 @@ describe('GlobalSearchModal', () => {
     await waitFor(() => {
       expect(screen.getByText('Remote Payment Issue')).toBeTruthy();
     });
+    expect(searchApi.search).toHaveBeenCalledWith({ q: 'payment', limit: 15, includeTotal: false });
 
     fireEvent.click(screen.getByText('Payment gateway timeout'));
     expect(mockNavigate).toHaveBeenCalledWith('/issues/INB-101');
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('closes on Escape key and ESC button click while restoring focus to the trigger element', () => {
+    const trigger = document.createElement('button');
+    trigger.textContent = 'Trigger';
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <MemoryRouter>
+        <GlobalSearchModal isOpen={true} onClose={onClose} />
+      </MemoryRouter>,
+    );
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger);
+
+    trigger.focus();
+    const onCloseBtn = vi.fn();
+    rerender(
+      <MemoryRouter>
+        <GlobalSearchModal isOpen={true} onClose={onCloseBtn} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('ESC'));
+    expect(onCloseBtn).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger);
+
+    trigger.remove();
   });
 });

@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { UpdateSettingsDto } from './dto/update-settings.dto.js';
 
@@ -52,18 +53,19 @@ export class SettingsService {
    * Retrieves workspace settings. If no row exists yet, seeds the default record.
    */
   async getSettings() {
-    let settings = await this.prisma.settings.findUnique({
-      where: { id: 'singleton' },
-    });
+    const where = { id: DEFAULT_SETTINGS.id };
+    const settings = await this.prisma.settings.findUnique({ where });
+    if (settings) return settings;
 
-    if (!settings) {
-      this.logger.log('Initializing singleton workspace settings with defaults');
-      settings = await this.prisma.settings.create({
-        data: DEFAULT_SETTINGS,
-      });
+    try {
+      return await this.prisma.settings.create({ data: DEFAULT_SETTINGS });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const initialized = await this.prisma.settings.findUnique({ where });
+        if (initialized) return initialized;
+      }
+      throw error;
     }
-
-    return settings;
   }
 
   /**
@@ -137,7 +139,7 @@ export class SettingsService {
   /**
    * Resets workspace settings back to default values.
    */
-  async resetSettings() {
+  async resetSettings({ preserveRolePageAccess = false } = {}) {
     await this.getSettings();
 
     const reset = await this.prisma.settings.update({
@@ -152,7 +154,7 @@ export class SettingsService {
         notifications: DEFAULT_SETTINGS.notifications,
         preferences: DEFAULT_SETTINGS.preferences,
         slaRules: DEFAULT_SETTINGS.slaRules,
-        rolePageAccess: DEFAULT_SETTINGS.rolePageAccess,
+        ...(preserveRolePageAccess ? {} : { rolePageAccess: DEFAULT_SETTINGS.rolePageAccess }),
       },
     });
 

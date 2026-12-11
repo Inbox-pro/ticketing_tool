@@ -76,6 +76,19 @@ describe('AdminPanelPage', () => {
     } as any);
   });
 
+  it('reports a rejected permissions save without a success toast', async () => {
+    mockAddToast.mockClear();
+    mockUpdateSettings.mockResolvedValueOnce(null);
+    render(<MemoryRouter><AdminPanelPage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: /Role Page Access/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save Permissions Matrix/i }));
+
+    await waitFor(() => expect(mockAddToast).toHaveBeenCalledWith(
+      'Permissions Update Failed', expect.any(String), 'error',
+    ));
+    expect(mockAddToast).not.toHaveBeenCalledWith('Permissions Saved', expect.any(String), 'success');
+  });
+
   it('switches across Users, Role Permissions, SLA Rules, Audit Log, and System tabs', async () => {
     render(
       <MemoryRouter>
@@ -132,7 +145,13 @@ describe('AdminPanelPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Add Team Member/i }));
     fireEvent.change(screen.getByPlaceholderText(/e\.g\. Anand Varma/i), { target: { value: 'Anand Varma' } });
     fireEvent.change(screen.getByPlaceholderText(/anand@inbox/i), { target: { value: 'anand@inbox.io' } });
-    fireEvent.submit(screen.getByPlaceholderText(/anand@inbox/i).closest('form')!);
+    const addForm = screen.getByPlaceholderText(/anand@inbox/i).closest('form')!;
+    const initialPassword = addForm.querySelector('input[type="password"]') as HTMLInputElement;
+    expect(initialPassword.value).toBe('');
+    fireEvent.submit(addForm);
+    expect(mockAddUser).not.toHaveBeenCalled();
+    fireEvent.change(initialPassword, { target: { value: 'creation-test-fixture' } });
+    fireEvent.submit(addForm);
     await waitFor(() => {
       expect(mockAddUser).toHaveBeenCalledWith(expect.objectContaining({ name: 'Anand Varma', email: 'anand@inbox.io' }));
     });
@@ -146,6 +165,17 @@ describe('AdminPanelPage', () => {
     // Update SLA Policies
     fireEvent.click(screen.getByRole('button', { name: /SLA Policies & Tiers/i }));
     fireEvent.submit(screen.getByRole('button', { name: /Save SLA Matrix/i }).closest('form')!);
-    expect(mockUpdateSettings).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(mockUpdateSettings).toHaveBeenCalled();
+    });
+
+    // Reject SLA save without showing success toast
+    mockAddToast.mockClear();
+    mockUpdateSettings.mockResolvedValueOnce(null);
+    fireEvent.submit(screen.getByRole('button', { name: /Save SLA Matrix/i }).closest('form')!);
+    await waitFor(() => {
+      expect(mockAddToast).toHaveBeenCalledWith('SLA Rules Update Failed', expect.any(String), 'error');
+    });
+    expect(mockAddToast).not.toHaveBeenCalledWith('SLA Rules Saved', expect.any(String), 'success');
   });
 });

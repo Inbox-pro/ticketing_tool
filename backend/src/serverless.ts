@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import * as expressLib from 'express';
 import type { Express, Request, Response, NextFunction } from 'express';
@@ -18,7 +18,8 @@ const expressFactory = (
 
 export { resolveOriginalUrl };
 
-let cachedServer: Express;
+let cachedServer: Express | undefined;
+let cachedApp: INestApplication | undefined;
 
 export async function bootstrapServer(): Promise<Express> {
   if (!cachedServer) {
@@ -70,9 +71,18 @@ export async function bootstrapServer(): Promise<Express> {
     );
 
     await app.init();
+    cachedApp = app;
     cachedServer = server;
   }
   return cachedServer;
+}
+
+export async function closeServer(): Promise<void> {
+  if (cachedApp) {
+    await cachedApp.close();
+    cachedApp = undefined;
+  }
+  cachedServer = undefined;
 }
 
 export default async function handler(req: Request, res: Response) {

@@ -39,16 +39,20 @@ export const Sidebar: React.FC<Props> = ({ isMobileOpen, onMobileClose }) => {
   const [projectsListOpen, setProjectsListOpen] = useState(true);
   const [filterPermittedOnly, setFilterPermittedOnly] = useState(false);
 
+  const safeIssues = Array.isArray(issues) ? issues : [];
+  const safeProjects = Array.isArray(projects) ? projects : [];
+  const safeRole = currentUser?.role || 'Viewer';
+
   const canAccess = (pageId: AppPageId) => {
-    return hasRoleAccessToPage(currentUser.role, pageId, settings?.rolePageAccess);
+    return hasRoleAccessToPage(safeRole, pageId, settings?.rolePageAccess);
   };
 
   // Compute live queue counts
-  const l1Count = issues.filter(i => i.supportLevel === 'L1' && i.status !== 'Resolved' && i.status !== 'Closed').length;
-  const l2Count = issues.filter(i => i.supportLevel === 'L2' && i.status !== 'Resolved' && i.status !== 'Closed').length;
-  const l3Count = issues.filter(i => i.supportLevel === 'L3' && i.status !== 'Resolved' && i.status !== 'Closed').length;
-  const escalatedCount = issues.filter(i => i.isEscalated && i.status !== 'Resolved' && i.status !== 'Closed').length;
-  const myIssuesCount = issues.filter(i => i.assigneeId === currentUser.id && i.status !== 'Resolved' && i.status !== 'Closed').length;
+  const l1Count = safeIssues.filter(i => i.supportLevel === 'L1' && i.status !== 'Resolved' && i.status !== 'Closed').length;
+  const l2Count = safeIssues.filter(i => i.supportLevel === 'L2' && i.status !== 'Resolved' && i.status !== 'Closed').length;
+  const l3Count = safeIssues.filter(i => i.supportLevel === 'L3' && i.status !== 'Resolved' && i.status !== 'Closed').length;
+  const escalatedCount = safeIssues.filter(i => i.isEscalated && i.status !== 'Resolved' && i.status !== 'Closed').length;
+  const myIssuesCount = safeIssues.filter(i => i.assigneeId === currentUser?.id && i.status !== 'Resolved' && i.status !== 'Closed').length;
 
   const getNavLinkClass = (pageId?: AppPageId) => ({ isActive }: { isActive: boolean }) => {
     const allowed = pageId ? canAccess(pageId) : true;
@@ -79,7 +83,7 @@ export const Sidebar: React.FC<Props> = ({ isMobileOpen, onMobileClose }) => {
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-medium">Role:</span>
             <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 truncate">
-              {currentUser.role}
+              {currentUser?.role || 'Viewer'}
             </span>
           </div>
           <button
@@ -129,7 +133,7 @@ export const Sidebar: React.FC<Props> = ({ isMobileOpen, onMobileClose }) => {
                     </span>
                   )}
                   <span className="text-[10px] font-mono px-1.5 py-0.5 bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 rounded">
-                    {issues.length}
+                    {safeIssues.length}
                   </span>
                 </div>
               </NavLink>
@@ -163,13 +167,13 @@ export const Sidebar: React.FC<Props> = ({ isMobileOpen, onMobileClose }) => {
               </NavLink>
             )}
 
-            {(!filterPermittedOnly || canAccess('backlog')) && (
-              <NavLink to="/epics" className={getNavLinkClass('backlog')} onClick={onMobileClose}>
+            {(!filterPermittedOnly || canAccess('epics')) && (
+              <NavLink to="/epics" className={getNavLinkClass('epics')} onClick={onMobileClose}>
                 <div className="flex items-center gap-2.5">
                   <Zap size={16} className="text-zinc-400 group-hover:text-blue-600" />
                   <span>Epics &amp; Roadmap</span>
                 </div>
-                {!canAccess('backlog') && (
+                {!canAccess('epics') && (
                   <span className="flex items-center gap-1 text-[10px] text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded">
                     <Lock size={10} />
                   </span>
@@ -190,7 +194,7 @@ export const Sidebar: React.FC<Props> = ({ isMobileOpen, onMobileClose }) => {
                     </span>
                   )}
                   <span className="text-[10px] font-mono px-1.5 py-0.5 bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 rounded">
-                    {projects.length}
+                    {safeProjects.length}
                   </span>
                 </div>
               </NavLink>
@@ -378,29 +382,29 @@ export const Sidebar: React.FC<Props> = ({ isMobileOpen, onMobileClose }) => {
       <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
         <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200/60 dark:border-zinc-800/60">
           <div className="flex items-center gap-2.5 min-w-0">
-            {currentUser.avatar ? (
+            {currentUser?.avatar ? (
               <img
                 src={currentUser.avatar}
-                alt={currentUser.name}
+                alt={currentUser.name || 'User'}
                 className="w-8 h-8 rounded-full object-cover shrink-0"
                 referrerPolicy="no-referrer"
               />
             ) : (
               <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 flex items-center justify-center text-xs font-bold shrink-0">
-                {currentUser.name ? currentUser.name.charAt(0) : 'U'}
+                {currentUser?.name ? currentUser.name.charAt(0) : 'U'}
               </div>
             )}
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                {currentUser.name}
+                {currentUser?.name || 'User'}
               </p>
               <div className="flex items-center gap-1.5 mt-0.5">
                 <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
-                  {currentUser.role}
+                  {currentUser?.role || 'Viewer'}
                 </span>
                 <span className="text-zinc-300 dark:text-zinc-700">•</span>
                 <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
-                  {currentUser.supportLevels.join('/')}
+                  {(currentUser?.supportLevels || []).join('/')}
                 </span>
               </div>
             </div>

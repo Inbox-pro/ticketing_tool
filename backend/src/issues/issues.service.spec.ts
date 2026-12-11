@@ -36,6 +36,7 @@ describe('IssuesService', () => {
         findMany: vi.fn(),
         count: vi.fn(),
         update: vi.fn(),
+        updateMany: vi.fn(),
         create: vi.fn(),
         delete: vi.fn(),
       },
@@ -88,14 +89,32 @@ describe('IssuesService', () => {
   });
 
   describe('create', () => {
+    it.each(['sprint', 'epic'] as const)('rejects a cross-project %s on create or update', async (relation) => {
+      prisma.project.findUnique.mockResolvedValue({ id: 'proj-1', key: 'INB' });
+      prisma.issue.findUnique.mockResolvedValue(baseIssue);
+      prisma[relation].findUnique.mockResolvedValue({ id: 'foreign', projectId: 'proj-2' });
+      const links = relation === 'sprint' ? { sprintId: 'foreign' } : { epicId: 'foreign' };
+
+      await expect(service.create({
+        projectId: 'proj-1',
+        title: 'Example issue',
+        type: IssueType.Bug,
+        priority: Priority.High,
+        supportLevel: SupportLevel.L1,
+        ...links,
+      }, 'user-1')).rejects.toThrow(BadRequestException);
+      await expect(service.update(baseIssue.id, links, 'user-1')).rejects.toThrow(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it('should create issue by project key, compute sequential ID and SLA hours, and notify assignee', async () => {
       prisma.project.findUnique
         .mockResolvedValueOnce(null) // by id
         .mockResolvedValueOnce({ id: 'proj-1', key: 'INB' }); // by key
       prisma.issue.findMany.mockResolvedValue([{ id: 'INB-1004' }, { id: 'OTHER-9999' }, { id: 'INB-abc' }]);
       prisma.user.findUnique.mockResolvedValue({ id: 'user-2' });
-      prisma.sprint.findUnique.mockResolvedValue({ id: 'sprint-1' });
-      prisma.epic.findUnique.mockResolvedValue({ id: 'epic-1' });
+      prisma.sprint.findUnique.mockResolvedValue({ id: 'sprint-1', projectId: 'proj-1' });
+      prisma.epic.findUnique.mockResolvedValue({ id: 'epic-1', projectId: 'proj-1' });
       prisma.issue.create.mockImplementation(async ({ data }: any) => ({ ...data }));
 
       const res = await service.create(
@@ -169,6 +188,26 @@ describe('IssuesService', () => {
       }
     });
 
+    it('should stamp resolvedAt when created initially with Resolved or Closed status', async () => {
+      prisma.project.findUnique.mockResolvedValueOnce({ id: 'proj-1', key: 'INB' });
+      prisma.issue.findMany.mockResolvedValueOnce([]);
+      prisma.issue.create.mockImplementationOnce(async ({ data }: any) => ({ ...data }));
+
+      const res = await service.create(
+        {
+          projectId: 'proj-1',
+          title: 'Pre-resolved issue',
+          type: IssueType.Task,
+          priority: Priority.Low,
+          supportLevel: SupportLevel.L1,
+          status: IssueStatus.Resolved,
+        },
+        'reporter-1',
+      );
+
+      expect(res.resolvedAt).toBeInstanceOf(Date);
+    });
+
     it('should throw NotFoundException if project does not exist', async () => {
       prisma.project.findUnique.mockResolvedValue(null);
 
@@ -188,6 +227,20 @@ describe('IssuesService', () => {
   });
 
   describe('findAll filters', () => {
+    it('skips counting on request and preserves rows and pagination inputs', async () => {
+      prisma.issue.findMany.mockResolvedValue([baseIssue]);
+      prisma.issue.count.mockResolvedValue(124);
+      const query = { q: 'payment', page: 2, limit: 50 };
+      const withoutTotal = await service.findAll({ ...query, includeTotal: 'false' });
+
+      expect(prisma.issue.count).not.toHaveBeenCalled();
+      expect(JSON.parse(JSON.stringify(withoutTotal.meta))).toEqual({ page: 2, limit: 50 });
+      const withTotal = await service.findAll(query);
+      expect(withTotal.data).toEqual(withoutTotal.data);
+      expect(withTotal.meta).toEqual({ total: 124, page: 2, limit: 50, totalPages: 3 });
+      expect(prisma.issue.findMany.mock.calls[0]).toEqual(prisma.issue.findMany.mock.calls[1]);
+    });
+
     it('should filter by search keyword (q or search)', async () => {
       prisma.issue.findMany.mockResolvedValue([]);
       prisma.issue.count.mockResolvedValue(0);
@@ -314,8 +367,8 @@ describe('IssuesService', () => {
     it('should update mutable fields, recalculate priority SLA, handle relations, and notify new assignee', async () => {
       prisma.issue.findUnique.mockResolvedValue({ ...baseIssue, resolvedAt: new Date() });
       prisma.user.findUnique.mockResolvedValue({ id: 'user-9' });
-      prisma.sprint.findUnique.mockResolvedValue({ id: 'sprint-2' });
-      prisma.epic.findUnique.mockResolvedValue({ id: 'epic-2' });
+      prisma.sprint.findUnique.mockResolvedValue({ id: 'sprint-2', projectId: 'proj-1' });
+      prisma.epic.findUnique.mockResolvedValue({ id: 'epic-2', projectId: 'proj-1' });
       prisma.issue.update.mockImplementation(async ({ data }: any) => ({
         ...baseIssue,
         ...data,
@@ -492,6 +545,25 @@ describe('IssuesService', () => {
         }),
       );
     });
+
+    it('should re-check supportLevel inside locked transaction to prevent duplicate concurrent escalations', async () => {
+      prisma.$queryRaw = vi.fn().mockResolvedValue([{ id: 'INB-1001' }]);
+      prisma.issue.findUnique
+        .mockResolvedValueOnce({ ...baseIssue, supportLevel: SupportLevel.L1 })
+        .mockResolvedValueOnce({ ...baseIssue, supportLevel: SupportLevel.L2 });
+      prisma.escalationRecord = { create: vi.fn() };
+
+      await expect(
+        service.escalate(
+          'INB-1001',
+          { toLevel: SupportLevel.L2, reason: 'Concurrent escalation check' },
+          'agent-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(prisma.$queryRaw).toHaveBeenCalled();
+      expect(prisma.escalationRecord.create).not.toHaveBeenCalled();
+    });
   });
 
   describe('comments & remove', () => {
@@ -506,6 +578,10 @@ describe('IssuesService', () => {
 
       const created = await service.addComment('INB-1001', { content: 'Checking logs' } as any, 'user-1');
       expect(created.id).toBe('c1');
+      expect(prisma.issue.updateMany).toHaveBeenCalledWith({
+        where: { id: 'INB-1001', firstRespondedAt: null },
+        data: { firstRespondedAt: expect.any(Date) },
+      });
       expect(notificationsService.createNotification).toHaveBeenCalledWith(
         expect.objectContaining({ userId: 'user-2', type: NotificationType.comment }),
       );
@@ -516,30 +592,36 @@ describe('IssuesService', () => {
 
     it('should enforce author/Admin/PM permissions on editComment and deleteComment', async () => {
       prisma.comment.findUnique.mockResolvedValueOnce(null);
-      await expect(service.editComment('c-missing', 'x', 'u1')).rejects.toThrow(NotFoundException);
+      await expect(service.editComment('INB-1001', 'c-missing', 'x', 'u1')).rejects.toThrow(NotFoundException);
 
       prisma.comment.findUnique.mockResolvedValueOnce({ id: 'c1', authorId: 'owner-1' });
-      await expect(service.editComment('c1', 'x', 'other-user', 'Developer')).rejects.toThrow(
+      await expect(service.editComment('INB-1001', 'c1', 'x', 'other-user', 'Developer')).rejects.toThrow(
         ForbiddenException,
       );
 
       prisma.comment.findUnique.mockResolvedValueOnce({ id: 'c1', authorId: 'owner-1' });
       prisma.comment.update.mockResolvedValueOnce({ id: 'c1', content: 'Edited' });
-      const edited = await service.editComment('c1', 'Edited', 'admin-1', 'Admin');
+      const edited = await service.editComment('INB-1001', 'c1', 'Edited', 'admin-1', 'Admin');
       expect(edited.content).toBe('Edited');
+      expect(prisma.comment.update).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: 'c1', issueId: 'INB-1001' },
+      }));
 
       prisma.comment.findUnique.mockResolvedValueOnce(null);
-      await expect(service.deleteComment('c-missing', 'u1')).rejects.toThrow(NotFoundException);
+      await expect(service.deleteComment('INB-1001', 'c-missing', 'u1')).rejects.toThrow(NotFoundException);
 
       prisma.comment.findUnique.mockResolvedValueOnce({ id: 'c1', authorId: 'owner-1' });
-      await expect(service.deleteComment('c1', 'other-user', 'QA')).rejects.toThrow(
+      await expect(service.deleteComment('INB-1001', 'c1', 'other-user', 'QA')).rejects.toThrow(
         ForbiddenException,
       );
 
       prisma.comment.findUnique.mockResolvedValueOnce({ id: 'c1', authorId: 'owner-1' });
       prisma.comment.delete.mockResolvedValueOnce({});
-      const deleted = await service.deleteComment('c1', 'owner-1', 'Developer');
+      const deleted = await service.deleteComment('INB-1001', 'c1', 'owner-1', 'Developer');
       expect(deleted.success).toBe(true);
+      expect(prisma.comment.delete).toHaveBeenCalledWith({
+        where: { id: 'c1', issueId: 'INB-1001' },
+      });
     });
 
     it('should cleanup attachments before deleting an issue in remove()', async () => {

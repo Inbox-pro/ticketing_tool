@@ -23,13 +23,25 @@ export class NotificationsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Retrieve all notifications for the authenticated user, ordered newest first.
+   * Retrieve notifications for the authenticated user, ordered newest first.
+   * Returns all notifications by default so unread counts and older history stay accurate;
+   * applies bounded pagination when explicit limit/offset are requested.
    */
-  async findAllForUser(userId: string): Promise<Notification[]> {
-    return this.prisma.notification.findMany({
+  async findAllForUser(
+    userId: string,
+    options?: { limit?: number; offset?: number },
+  ): Promise<Notification[]> {
+    const query: Prisma.NotificationFindManyArgs = {
       where: { userId },
       orderBy: { createdAt: 'desc' },
-    });
+    };
+    if (typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0) {
+      query.take = Math.min(Math.floor(options.limit), 500);
+      if (typeof options.offset === 'number' && Number.isFinite(options.offset) && options.offset > 0) {
+        query.skip = Math.floor(options.offset);
+      }
+    }
+    return this.prisma.notification.findMany(query);
   }
 
   /**

@@ -31,7 +31,8 @@ describe('UserSwitcher', () => {
     vi.clearAllMocks();
   });
 
-  it('opens dropdown, switches users, navigates to admin/profile/settings, and signs out', () => {
+  it('requires the selected account password before switching and supports navigation and logout', async () => {
+    mockSwitchUser.mockResolvedValue(true);
     render(
       <MemoryRouter>
         <UserSwitcher />
@@ -39,13 +40,16 @@ describe('UserSwitcher', () => {
     );
 
     fireEvent.click(screen.getByTitle('Switch active user / view profile'));
-    expect(screen.getByText('Switch Active User (Demo)')).toBeTruthy();
+    expect(screen.getByText('Switch Active User')).toBeTruthy();
 
     fireEvent.click(screen.getByText('Riya Dev'));
-    expect(mockSwitchUser).toHaveBeenCalledWith('u2');
+    expect(mockSwitchUser).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Password for Riya Dev'), { target: { value: 'switch-test-fixture' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
+    expect(mockSwitchUser).toHaveBeenCalledWith('u2', 'switch-test-fixture');
+    await screen.findByText('Riya Dev');
 
-    // Reopen and test navigation & logout
-    fireEvent.click(screen.getByTitle('Switch active user / view profile'));
+    // Test navigation and logout
     fireEvent.click(screen.getByText('My Profile & Stats'));
     expect(mockNavigate).toHaveBeenCalledWith('/profile');
 

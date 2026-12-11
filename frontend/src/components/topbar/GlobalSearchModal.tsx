@@ -18,17 +18,54 @@ export const GlobalSearchModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const [isSearching, setIsSearching] = useState(false);
   const [remoteResults, setRemoteResults] = useState<SearchResultItem[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const shouldRestoreFocusRef = useRef<boolean>(false);
   const navigate = useNavigate();
+
+  const restorePreviousFocus = () => {
+    const target = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (target && target.isConnected && typeof target.focus === 'function') {
+      target.focus();
+    }
+  };
+
+  const handleDismiss = () => {
+    shouldRestoreFocusRef.current = false;
+    onClose();
+    restorePreviousFocus();
+  };
 
   useEffect(() => {
     if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 50);
+      previousFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      shouldRestoreFocusRef.current = true;
+      const focusTimer = setTimeout(() => inputRef.current?.focus(), 50);
+      return () => clearTimeout(focusTimer);
     } else {
       setQuery('');
       setRemoteResults([]);
       setIsSearching(false);
+      if (shouldRestoreFocusRef.current) {
+        shouldRestoreFocusRef.current = false;
+        restorePreviousFocus();
+      }
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleDismiss();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -41,12 +78,13 @@ export const GlobalSearchModal: React.FC<Props> = ({ isOpen, onClose }) => {
     const timer = setTimeout(async () => {
       setIsSearching(true);
       try {
-        const response = await searchApi.search({ q: trimmed, limit: 15 });
+        const response = await searchApi.search({ q: trimmed, limit: 15, includeTotal: false });
         if (response && Array.isArray(response.results)) {
           setRemoteResults(response.results);
         }
       } catch (err) {
-        // Fallback gracefully to local in-memory index
+        // Clear stale remote results and fall back gracefully to local in-memory index
+        setRemoteResults([]);
         console.warn('[GlobalSearchModal] Remote search failed, falling back to local memory index:', err);
       } finally {
         setIsSearching(false);
@@ -89,7 +127,7 @@ export const GlobalSearchModal: React.FC<Props> = ({ isOpen, onClose }) => {
         supportLevel: 'L1' as const,
         projectId: r.projectId || 'proj-1',
         labels: [],
-        reporterId: 'usr-1',
+        reporterId: 'user-1',
         createdDate: new Date().toISOString(),
         updatedDate: new Date().toISOString(),
       };
@@ -143,16 +181,22 @@ export const GlobalSearchModal: React.FC<Props> = ({ isOpen, onClose }) => {
   ).slice(0, 5);
 
   const handleSelectIssue = (id: string) => {
+    shouldRestoreFocusRef.current = false;
+    previousFocusRef.current = null;
     navigate(`/issues/${id}`);
     onClose();
   };
 
   const handleSelectProject = (id: string) => {
+    shouldRestoreFocusRef.current = false;
+    previousFocusRef.current = null;
     navigate(`/projects/${id}`);
     onClose();
   };
 
   const handleSelectEpic = () => {
+    shouldRestoreFocusRef.current = false;
+    previousFocusRef.current = null;
     navigate('/epics');
     onClose();
   };
@@ -183,7 +227,9 @@ export const GlobalSearchModal: React.FC<Props> = ({ isOpen, onClose }) => {
             </button>
           )}
           <button
-            onClick={onClose}
+            type="button"
+            onClick={handleDismiss}
+            aria-label="Close global search"
             className="text-xs font-mono text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-700"
           >
             ESC

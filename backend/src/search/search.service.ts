@@ -32,9 +32,11 @@ export class SearchService {
     const page = dto.page && dto.page > 0 ? dto.page : 1;
     const limit = dto.limit && dto.limit > 0 ? Math.min(dto.limit, 100) : 10;
 
+    const includeTotal = dto.includeTotal !== 'false';
+
     // Handle empty search query
     if (!rawSearch) {
-      return this.buildEmptyResponse(rawSearch, page, limit);
+      return this.buildEmptyResponse(rawSearch, page, limit, includeTotal);
     }
 
     try {
@@ -53,7 +55,6 @@ export class SearchService {
 
       // 2. Parse target entity types
       const enabledTypes = this.parseEntityTypes(dto.type);
-      const isSingleEntity = enabledTypes.size === 1;
       const skip = (page - 1) * limit;
 
       // 3. Execute parallel queries
@@ -65,23 +66,23 @@ export class SearchService {
         usersResult,
       ] = await Promise.all([
         enabledTypes.has('issues')
-          ? this.searchIssues(rawSearch, resolvedProjectId, isSingleEntity ? skip : 0, limit)
+          ? this.searchIssues(rawSearch, resolvedProjectId, skip, limit, includeTotal)
           : Promise.resolve({ items: [], total: 0 }),
 
         enabledTypes.has('projects')
-          ? this.searchProjects(rawSearch, resolvedProjectId, isSingleEntity ? skip : 0, limit)
+          ? this.searchProjects(rawSearch, resolvedProjectId, skip, limit, includeTotal)
           : Promise.resolve({ items: [], total: 0 }),
 
         enabledTypes.has('epics')
-          ? this.searchEpics(rawSearch, resolvedProjectId, isSingleEntity ? skip : 0, limit)
+          ? this.searchEpics(rawSearch, resolvedProjectId, skip, limit, includeTotal)
           : Promise.resolve({ items: [], total: 0 }),
 
         enabledTypes.has('sprints')
-          ? this.searchSprints(rawSearch, resolvedProjectId, isSingleEntity ? skip : 0, limit)
+          ? this.searchSprints(rawSearch, resolvedProjectId, skip, limit, includeTotal)
           : Promise.resolve({ items: [], total: 0 }),
 
         enabledTypes.has('users')
-          ? this.searchUsers(rawSearch, isSingleEntity ? skip : 0, limit)
+          ? this.searchUsers(rawSearch, skip, limit, includeTotal)
           : Promise.resolve({ items: [], total: 0 }),
       ]);
 
@@ -102,14 +103,11 @@ export class SearchService {
         ...usersResult.items.map((u) => this.toUnifiedUser(u)),
       ];
 
-      const totalMatches =
-        issuesResult.total +
-        projectsResult.total +
-        epicsResult.total +
-        sprintsResult.total +
-        usersResult.total;
+      const totalMatches = includeTotal
+        ? issuesResult.total + projectsResult.total + epicsResult.total + sprintsResult.total + usersResult.total
+        : undefined;
 
-      const totalPages = Math.ceil(totalMatches / limit) || 1;
+      const totalPages = totalMatches === undefined ? undefined : Math.ceil(totalMatches / limit) || 1;
 
       return {
         success: true,
@@ -157,6 +155,7 @@ export class SearchService {
     projectId?: string,
     skip = 0,
     take = 10,
+    includeTotal = true,
   ): Promise<{ items: IssueSearchResult[]; total: number }> {
     const where: Prisma.IssueWhereInput = {
       OR: [
@@ -200,7 +199,7 @@ export class SearchService {
           },
         },
       }),
-      this.prisma.issue.count({ where }),
+      includeTotal ? this.prisma.issue.count({ where }) : 0,
     ]);
 
     const items: IssueSearchResult[] = issues.map((issue) => ({
@@ -216,6 +215,7 @@ export class SearchService {
     projectId?: string,
     skip = 0,
     take = 10,
+    includeTotal = true,
   ): Promise<{ items: ProjectSearchResult[]; total: number }> {
     const where: Prisma.ProjectWhereInput = {
       OR: [
@@ -245,7 +245,7 @@ export class SearchService {
           },
         },
       }),
-      this.prisma.project.count({ where }),
+      includeTotal ? this.prisma.project.count({ where }) : 0,
     ]);
 
     const items: ProjectSearchResult[] = projects.map((p) => ({
@@ -260,8 +260,8 @@ export class SearchService {
     rawSearch: string,
     projectId?: string,
     skip = 0,
-    take =
-      10,
+    take = 10,
+    includeTotal = true,
   ): Promise<{ items: EpicSearchResult[]; total: number }> {
     const where: Prisma.EpicWhereInput = {
       OR: [
@@ -293,7 +293,7 @@ export class SearchService {
           },
         },
       }),
-      this.prisma.epic.count({ where }),
+      includeTotal ? this.prisma.epic.count({ where }) : 0,
     ]);
 
     const items: EpicSearchResult[] = epics.map((e) => ({
@@ -309,6 +309,7 @@ export class SearchService {
     projectId?: string,
     skip = 0,
     take = 10,
+    includeTotal = true,
   ): Promise<{ items: SprintSearchResult[]; total: number }> {
     const where: Prisma.SprintWhereInput = {
       OR: [
@@ -339,7 +340,7 @@ export class SearchService {
           },
         },
       }),
-      this.prisma.sprint.count({ where }),
+      includeTotal ? this.prisma.sprint.count({ where }) : 0,
     ]);
 
     const items: SprintSearchResult[] = sprints.map((s) => ({
@@ -354,6 +355,7 @@ export class SearchService {
     rawSearch: string,
     skip = 0,
     take = 10,
+    includeTotal = true,
   ): Promise<{ items: UserSearchResult[]; total: number }> {
     const where: Prisma.UserWhereInput = {
       OR: [
@@ -380,7 +382,7 @@ export class SearchService {
           timezone: true,
         },
       }),
-      this.prisma.user.count({ where }),
+      includeTotal ? this.prisma.user.count({ where }) : 0,
     ]);
 
     const items: UserSearchResult[] = users.map((u) => ({
@@ -524,6 +526,7 @@ export class SearchService {
     query: string,
     page: number,
     limit: number,
+    includeTotal: boolean,
   ): SearchResponseDto {
     const emptyCategorized: SearchCategorizedData = {
       issues: [],
@@ -538,10 +541,10 @@ export class SearchService {
       message: query ? 'Search completed successfully' : 'No search query provided',
       data: {
         query,
-        total: 0,
+        total: includeTotal ? 0 : undefined,
         page,
         limit,
-        totalPages: 0,
+        totalPages: includeTotal ? 0 : undefined,
         results: [],
         categorized: emptyCategorized,
         issues: [],
@@ -552,12 +555,12 @@ export class SearchService {
         pagination: {
           page,
           limit,
-          total: 0,
-          totalPages: 0,
+          total: includeTotal ? 0 : undefined,
+          totalPages: includeTotal ? 0 : undefined,
         },
       },
       query,
-      totalCount: 0,
+      totalCount: includeTotal ? 0 : undefined,
       issues: [],
       projects: [],
       epics: [],

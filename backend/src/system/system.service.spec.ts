@@ -176,17 +176,29 @@ describe('SystemService', () => {
   });
 
   describe('importDatabase', () => {
-    it('should throw BadRequestException if data is missing', async () => {
+    it('should throw BadRequestException if data or nested collections are malformed', async () => {
       await expect(service.importDatabase({ version: '1.0.0', data: null as any })).rejects.toThrow(
         BadRequestException,
       );
+      await expect(
+        service.importDatabase({ version: '1.0.0', data: { projects: 'not-an-array' } as any }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockPrismaService.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects a backup with no administrator to own the restore audit event', async () => {
+      await expect(service.importDatabase({
+        version: '1.0.0',
+        data: { users: [{ id: 'viewer-1', role: 'Viewer' }] },
+      }, 'admin-1')).rejects.toThrow(BadRequestException);
+      expect(mockPrismaService.$transaction).not.toHaveBeenCalled();
     });
 
     it('should execute full restore transaction across all collections and handle DB failures', async () => {
       const mockPayload = {
         version: '1.0.0',
         data: {
-          users: [{ id: 'user-1', email: 'test@example.com', name: 'Test' }],
+          users: [{ id: 'user-1', email: 'test@example.com', name: 'Test', role: 'Admin' }],
           settings: { id: 'singleton', appName: 'Inbox' },
           projects: [{ id: 'proj-1', key: 'TEST', name: 'Test Proj', leadId: 'user-1' }],
           sprints: [{ id: 'sprint-1', projectId: 'proj-1', name: 'S1' }],
@@ -199,12 +211,13 @@ describe('SystemService', () => {
         },
       };
 
+      const createAuditEvent = vi.fn();
       mockPrismaService.$transaction.mockImplementationOnce(async (cb: any) => {
         const mockTx = {
           attachment: { deleteMany: vi.fn(), createMany: vi.fn() },
           comment: { deleteMany: vi.fn(), createMany: vi.fn() },
           escalationRecord: { deleteMany: vi.fn(), createMany: vi.fn() },
-          activityEvent: { deleteMany: vi.fn(), create: vi.fn(), createMany: vi.fn() },
+          activityEvent: { deleteMany: vi.fn(), create: createAuditEvent, createMany: vi.fn() },
           notification: { deleteMany: vi.fn(), createMany: vi.fn() },
           savedFilter: { deleteMany: vi.fn(), createMany: vi.fn() },
           issue: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
@@ -219,6 +232,14 @@ describe('SystemService', () => {
 
       const res = await service.importDatabase(mockPayload, 'admin-1');
       expect(res.success).toBe(true);
+      expect(createAuditEvent).toHaveBeenCalledWith({
+        data: {
+          userId: 'user-1',
+          action: 'SYSTEM_IMPORT',
+          details: expect.stringContaining('admin-1'),
+          timestamp: expect.any(Date),
+        },
+      });
       expect(res.restoredCounts).toEqual({
         users: 1,
         projects: 1,
@@ -246,12 +267,13 @@ describe('SystemService', () => {
     });
 
     it('should reset database and seed initial models atomically', async () => {
+      const createAuditEvent = vi.fn();
       mockPrismaService.$transaction.mockImplementation(async (cb: any) => {
         const mockTx = {
           attachment: { deleteMany: vi.fn() },
           comment: { deleteMany: vi.fn() },
           escalationRecord: { deleteMany: vi.fn() },
-          activityEvent: { deleteMany: vi.fn(), create: vi.fn() },
+          activityEvent: { deleteMany: vi.fn(), create: createAuditEvent },
           notification: { deleteMany: vi.fn() },
           savedFilter: { deleteMany: vi.fn() },
           issue: { deleteMany: vi.fn() },
@@ -269,6 +291,69 @@ describe('SystemService', () => {
       expect(res.success).toBe(true);
       expect(res.message).toContain('factory seed data');
       expect(mockPrismaService.$transaction).toHaveBeenCalled();
+      expect(createAuditEvent).toHaveBeenCalledWith({
+        data: {
+          userId: 'user-1',
+          action: 'SYSTEM_RESET',
+          details: expect.stringContaining('admin-1'),
+          timestamp: expect.any(Date),
+        },
+      });
+    });
+
+    it('should serialize project memberIds on export and restore them cleanly on import', async () => {
+      mockPrismaService.user.findMany.mockResolvedValue([{ id: 'user-1', name: 'Alice' }]);
+      mockPrismaService.project.findMany.mockResolvedValue([
+        { id: 'proj-1', key: 'INB', members: [{ id: 'user-1' }, { id: 'user-2' }] },
+      ]);
+      mockPrismaService.epic.findMany.mockResolvedValue([]);
+      mockPrismaService.sprint.findMany.mockResolvedValue([]);
+      mockPrismaService.issue.findMany.mockResolvedValue([]);
+      mockPrismaService.comment.findMany.mockResolvedValue([]);
+      mockPrismaService.attachment.findMany.mockResolvedValue([]);
+      mockPrismaService.escalationRecord.findMany.mockResolvedValue([]);
+      mockPrismaService.activityEvent.findMany.mockResolvedValue([]);
+      mockPrismaService.notification.findMany.mockResolvedValue([]);
+      mockPrismaService.savedFilter.findMany.mockResolvedValue([]);
+      mockPrismaService.settings.findFirst.mockResolvedValue(null);
+
+      const exported = await service.exportDatabase('user-1');
+      expect((exported.data.projects[0] as any).memberIds).toEqual(['user-1', 'user-2']);
+      expect((exported.data.projects[0] as any).members).toBeUndefined();
+
+      const projUpdate = vi.fn();
+      mockPrismaService.$transaction.mockImplementationOnce(async (cb: any) =>
+        cb({
+          attachment: { deleteMany: vi.fn(), createMany: vi.fn() },
+          comment: { deleteMany: vi.fn(), createMany: vi.fn() },
+          escalationRecord: { deleteMany: vi.fn(), createMany: vi.fn() },
+          activityEvent: { deleteMany: vi.fn(), create: vi.fn(), createMany: vi.fn() },
+          notification: { deleteMany: vi.fn(), createMany: vi.fn() },
+          savedFilter: { deleteMany: vi.fn(), createMany: vi.fn() },
+          issue: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 0 }) },
+          epic: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 0 }) },
+          sprint: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 0 }) },
+          project: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 1 }), update: projUpdate },
+          user: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+          settings: { deleteMany: vi.fn(), create: vi.fn() },
+        }),
+      );
+
+      await service.importDatabase(
+        {
+          version: '1.0.0',
+          data: {
+            users: [{ id: 'user-1', email: 'a@test.com', name: 'Alice', role: 'Admin' }],
+            projects: [{ id: 'proj-1', key: 'INB', name: 'Inbox', leadId: 'user-1', memberIds: ['user-1', 'deleted-user'] }],
+          },
+        },
+        'user-1',
+      );
+
+      expect(projUpdate).toHaveBeenCalledWith({
+        where: { id: 'proj-1' },
+        data: { members: { set: [{ id: 'user-1' }] } },
+      });
     });
   });
 });

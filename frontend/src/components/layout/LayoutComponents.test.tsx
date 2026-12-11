@@ -8,6 +8,7 @@ import { Sidebar } from './Sidebar';
 const mockToggleTheme = vi.fn();
 const mockRefreshNotifications = vi.fn();
 const mockLogout = vi.fn();
+let mockRole: string = 'Admin';
 
 vi.mock('../../context/AppContext', () => ({
   useApp: () => ({
@@ -20,8 +21,8 @@ vi.mock('../../context/AppContext', () => ({
     markAllNotificationsRead: vi.fn(),
     isNotificationsLoading: false,
     notificationsError: null,
-    users: [{ id: 'u1', name: 'Tejas Admin', email: 'tejas@inbox.io', role: 'Admin', supportLevels: ['L1'], avatar: '' }],
-    currentUser: { id: 'u1', name: 'Tejas Admin', email: 'tejas@inbox.io', role: 'Admin', supportLevels: ['L1'], avatar: '' },
+    users: [{ id: 'u1', name: 'Tejas Admin', email: 'tejas@inbox.io', role: mockRole, supportLevels: ['L1'], avatar: '' }],
+    currentUser: { id: 'u1', name: 'Tejas Admin', email: 'tejas@inbox.io', role: mockRole, supportLevels: ['L1'], avatar: '' },
     switchUser: vi.fn(),
     resetAllData: vi.fn(),
     logout: mockLogout,
@@ -39,6 +40,7 @@ vi.mock('../../context/AppContext', () => ({
 describe('Layout Components (AppLayout, Topbar, Sidebar)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRole = 'Admin';
   });
 
   it('Topbar triggers theme toggle, mobile menu, search modal, and create modal', () => {
@@ -91,5 +93,36 @@ describe('Layout Components (AppLayout, Topbar, Sidebar)', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText('Main Workspace Content')).toBeTruthy();
+  });
+
+  it('does not trigger Create modal on Ctrl+C or for Viewer role, but triggers on unmodified c for Admin', () => {
+    const { unmount } = render(
+      <MemoryRouter>
+        <Topbar onMobileMenuToggle={vi.fn()} />
+      </MemoryRouter>,
+    );
+
+    // Ctrl+C must never hijack copy shortcut
+    fireEvent.keyDown(window, { key: 'c', ctrlKey: true });
+    expect(screen.queryByText(/Create New Issue/i)).toBeNull();
+
+    // Unmodified 'c' opens modal, Escape closes it
+    fireEvent.keyDown(window, { key: 'c' });
+    expect(screen.getByText(/Create New Issue/i)).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByText(/Create New Issue/i)).toBeNull();
+
+    unmount();
+
+    // Viewer role hides Create button and ignores 'c' hotkey
+    mockRole = 'Viewer';
+    render(
+      <MemoryRouter>
+        <Topbar onMobileMenuToggle={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('button', { name: /^Create$/i })).toBeNull();
+    fireEvent.keyDown(window, { key: 'c' });
+    expect(screen.queryByText(/Create New Issue/i)).toBeNull();
   });
 });

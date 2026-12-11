@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { InboxLogo } from '../components/common/InboxLogo';
@@ -10,74 +10,27 @@ import {
   ArrowRight, 
   ShieldCheck, 
   AlertCircle, 
-  UserCheck, 
   Sun, 
-  Moon,
-  Sparkles,
-  KeyRound
+  Moon
 } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
-  const { users, login, isAuthenticated, currentUser, theme, toggleTheme } = useApp();
+  const { login, theme, toggleTheme } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Selected account or custom email
-  const [selectedUserId, setSelectedUserId] = useState<string>(users[0]?.id || 'user-1');
-  const [emailInput, setEmailInput] = useState<string>(users[0]?.email || 'tejas@inbox.GoldMine.io');
-  const [password, setPassword] = useState<string>('admin123');
+  const [emailInput, setEmailInput] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-
-  // If already authenticated, redirect to destination or dashboard
-  useEffect(() => {
-    if (isAuthenticated) {
-      const from = (location.state as { from?: { pathname?: string } })?.from?.pathname || '/';
-      navigate(from, { replace: true });
-    }
-  }, [isAuthenticated, navigate, location.state]);
-
-  // When changing selected user dropdown
-  const handleUserSelect = (userId: string) => {
-    setSelectedUserId(userId);
-    const found = users.find(u => u.id === userId);
-    if (found) {
-      setEmailInput(found.email);
-      setPassword(found.password || '');
-      setErrorMessage('');
-    }
-  };
-
-  // Quick fill preset credentials
-  const handleQuickFill = (userEmail: string) => {
-    const found = users.find(u => u.email.toLowerCase() === userEmail.toLowerCase());
-    if (found) {
-      setSelectedUserId(found.id);
-      setEmailInput(found.email);
-      setPassword(found.password || '');
-      setErrorMessage('');
-    }
-  };
-
-  const handleEmailChange = (val: string) => {
-    setEmailInput(val);
-    setErrorMessage('');
-    const found = users.find(u => u.email.toLowerCase() === val.trim().toLowerCase());
-    if (found) {
-      setSelectedUserId(found.id);
-      if (found.password) {
-        setPassword(found.password);
-      }
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
 
     if (!emailInput.trim()) {
-      setErrorMessage('Please enter your email or select a member account.');
+      setErrorMessage('Please enter your email or user ID.');
       return;
     }
     if (!password) {
@@ -90,7 +43,7 @@ export const LoginPage: React.FC = () => {
       // Attempt login with email/id and password via real backend
       const result = await login(emailInput.trim(), password);
       if (result.success) {
-        const from = (location.state as { from?: { pathname?: string } })?.from?.pathname || '/';
+        const from = location.state?.from || '/';
         navigate(from, { replace: true });
       } else {
         setErrorMessage(result.error || 'Authentication failed. Please verify your password.');
@@ -101,8 +54,6 @@ export const LoginPage: React.FC = () => {
       setIsSubmitting(false);
     }
   };
-
-  const selectedUserObj = users.find(u => u.id === selectedUserId || u.email.toLowerCase() === emailInput.toLowerCase());
 
   return (
     <div className="min-h-screen bg-zinc-100 dark:bg-zinc-950 flex flex-col justify-between p-4 sm:p-6 transition-colors duration-200">
@@ -141,74 +92,6 @@ export const LoginPage: React.FC = () => {
 
           {/* Form Content */}
           <div className="p-6 sm:p-8 space-y-5">
-            {/* Quick 1-Click Role Switchers */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider flex items-center gap-1">
-                  <Sparkles size={12} className="text-amber-500" />
-                  Quick Demo Accounts
-                </span>
-                <span className="text-[10px] text-zinc-400">Click to fill</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill('tejas@inbox.GoldMine.io')}
-                  className="flex items-center gap-2 p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/50 hover:border-blue-500 text-left transition"
-                >
-                  <div className="w-6 h-6 rounded-full bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-400 flex items-center justify-center text-[10px] font-bold">
-                    AD
-                  </div>
-                  <div className="truncate">
-                    <p className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 truncate">Tejas (Admin)</p>
-                    <p className="text-[9px] text-zinc-400 font-mono">admin123</p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill('rahul.s@inbox.GoldMine.io')}
-                  className="flex items-center gap-2 p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/50 hover:border-blue-500 text-left transition"
-                >
-                  <div className="w-6 h-6 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 flex items-center justify-center text-[10px] font-bold">
-                    L1
-                  </div>
-                  <div className="truncate">
-                    <p className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 truncate">Rahul (Support L1)</p>
-                    <p className="text-[9px] text-zinc-400 font-mono">support123</p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill('priya.p@inbox.GoldMine.io')}
-                  className="flex items-center gap-2 p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/50 hover:border-blue-500 text-left transition"
-                >
-                  <div className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-400 flex items-center justify-center text-[10px] font-bold">
-                    L2
-                  </div>
-                  <div className="truncate">
-                    <p className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 truncate">Priya (Tech L2)</p>
-                    <p className="text-[9px] text-zinc-400 font-mono">tech123</p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill('amit.shah@inbox.GoldMine.io')}
-                  className="flex items-center gap-2 p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/50 hover:border-blue-500 text-left transition"
-                >
-                  <div className="w-6 h-6 rounded-full bg-rose-100 dark:bg-rose-950/80 text-rose-700 dark:text-rose-400 flex items-center justify-center text-[10px] font-bold">
-                    L3
-                  </div>
-                  <div className="truncate">
-                    <p className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 truncate">Amit (DevOps L3)</p>
-                    <p className="text-[9px] text-zinc-400 font-mono">engineer123</p>
-                  </div>
-                </button>
-              </div>
-            </div>
-
             {/* Error Message banner */}
             {errorMessage && (
               <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2 animate-fadeIn">
@@ -218,37 +101,24 @@ export const LoginPage: React.FC = () => {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              {/* User Selector Dropdown */}
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
-                  Select User Account
-                </label>
-                <select
-                  value={selectedUserId}
-                  onChange={e => handleUserSelect(e.target.value)}
-                  className="w-full text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 p-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  {users.map(u => (
-                    <option key={u.id} value={u.id}>
-                      {u.name} — {u.role} ({u.email})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
               {/* Email Address */}
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
-                  Work Email Address
+                  Work email or user ID
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
                     <Mail size={15} />
                   </div>
                   <input
-                    type="email"
+                    type="text"
+                    aria-label="Work email or user ID"
+                    autoComplete="username"
                     value={emailInput}
-                    onChange={e => handleEmailChange(e.target.value)}
+                    onChange={e => {
+                      setEmailInput(e.target.value);
+                      setErrorMessage('');
+                    }}
                     placeholder="name@inbox.GoldMine.io"
                     className="w-full text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 pl-9 pr-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     required
@@ -275,6 +145,7 @@ export const LoginPage: React.FC = () => {
                   </div>
                   <input
                     type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
                     value={password}
                     onChange={e => {
                       setPassword(e.target.value);

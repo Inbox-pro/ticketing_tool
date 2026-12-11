@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -30,7 +30,13 @@ export const ProjectsPage: React.FC = () => {
   const [key, setKey] = useState('');
   const [category, setCategory] = useState<'Software' | 'Service Desk' | 'Infrastructure' | 'Operations'>('Software');
   const [description, setDescription] = useState('');
-  const [leadId, setLeadId] = useState(users[0]?.id || 'usr-1');
+  const [leadId, setLeadId] = useState(users[0]?.id || 'user-1');
+
+  useEffect(() => {
+    if (users.length > 0 && !users.some(u => u.id === leadId)) {
+      setLeadId(users[0].id);
+    }
+  }, [users, leadId]);
 
   const filteredProjects = projects.filter(p => {
     if (!searchQuery.trim()) return true;
@@ -355,8 +361,13 @@ export const ProjectsPage: React.FC = () => {
         message="Are you sure you want to delete this project? All associated sprints and issues will also be removed."
         confirmLabel="Delete Project"
         onConfirm={async () => {
-          if (deletingProjectId) await deleteProject(deletingProjectId);
-          setDeletingProjectId(null);
+          if (!deletingProjectId) return;
+          try {
+            await deleteProject(deletingProjectId);
+            setDeletingProjectId(null);
+          } catch {
+            // AppContext reports the error. Keep the confirmation open for retry.
+          }
         }}
         onCancel={() => setDeletingProjectId(null)}
       />

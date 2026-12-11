@@ -28,6 +28,14 @@ vi.mock('../context/AppContext', () => ({
         endDate: '2026-12-30',
         status: 'planned',
       },
+      {
+        id: 'sprint-3',
+        projectId: 'proj-2',
+        name: 'Internal Tools Sprint 1',
+        startDate: '2026-12-01',
+        endDate: '2026-12-15',
+        status: 'planned',
+      },
     ],
     issues: [
       {
@@ -52,8 +60,22 @@ vi.mock('../context/AppContext', () => ({
         sprintId: undefined,
         labels: [],
       },
+      {
+        id: 'INT-201',
+        title: 'Internal Backlog Task',
+        status: 'Open',
+        priority: 'Medium',
+        type: 'Task',
+        supportLevel: 'L1',
+        projectId: 'proj-2',
+        sprintId: undefined,
+        labels: [],
+      },
     ],
-    projects: [{ id: 'proj-1', key: 'INB', name: 'Inbox CRM' }],
+    projects: [
+      { id: 'proj-1', key: 'INB', name: 'Inbox CRM' },
+      { id: 'proj-2', key: 'INT', name: 'Internal Tools' },
+    ],
     users: [{ id: 'u1', name: 'Tejas Admin', role: 'Admin' }],
     epics: [],
     currentUser: { id: 'u1', name: 'Tejas Admin', role: 'Admin' },
@@ -107,5 +129,47 @@ describe('BacklogPage', () => {
     // Open Complete Sprint modal
     fireEvent.click(screen.getByText('Complete Sprint'));
     expect(screen.getByText(/Complete Sprint 1 \(Active\)/i)).toBeTruthy();
+  });
+
+  it('reads ?project query param so project-scoped backlog links select the requested project', () => {
+    render(
+      <MemoryRouter initialEntries={['/backlog?project=proj-2']}>
+        <BacklogPage />
+      </MemoryRouter>,
+    );
+
+    const projectSelect = screen.getByLabelText('Select backlog project') as HTMLSelectElement;
+    expect(projectSelect.value).toBe('proj-2');
+    expect(screen.getAllByText('Internal Tools Sprint 1').length).toBeGreaterThan(0);
+    expect(screen.getByText('Internal Backlog Task')).toBeTruthy();
+    expect(screen.queryByText('Backlog Task')).toBeNull();
+  });
+
+  it('keeps Create Sprint modal open with draft input if createSprint fails (returns null)', async () => {
+    vi.spyOn(sprintsApi, 'getSprintIssues').mockResolvedValue([]);
+    vi.spyOn(sprintsApi, 'getSprintProgress').mockResolvedValue({
+      totalIssues: 0,
+      completedIssues: 0,
+      openIssues: 0,
+      totalStoryPoints: 0,
+      completedStoryPoints: 0,
+      remainingStoryPoints: 0,
+      progressPercentage: 0,
+    });
+    mockCreateSprint.mockResolvedValueOnce(null);
+
+    render(
+      <MemoryRouter>
+        <BacklogPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /New Sprint|Create Sprint/i }));
+    const nameInput = screen.getByPlaceholderText(/e\.g\. Sprint 25/i) as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: 'Failed Sprint Draft' } });
+    fireEvent.submit(nameInput.closest('form')!);
+
+    await waitFor(() => expect(mockCreateSprint).toHaveBeenCalled());
+    expect((screen.getByPlaceholderText(/e\.g\. Sprint 25/i) as HTMLInputElement).value).toBe('Failed Sprint Draft');
   });
 });

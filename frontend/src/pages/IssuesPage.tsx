@@ -58,6 +58,11 @@ export const IssuesPage: React.FC = () => {
   const [selectedSLA, setSelectedSLA] = useState<string>(searchParams.get('sla') || 'ALL');
   const [sortBy, setSortBy] = useState<'created_desc' | 'created_asc' | 'priority' | 'sla' | 'status'>('created_desc');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(25);
+
+  const canCreateIssue = currentUser.role !== 'Viewer';
+  const canDeleteIssue = currentUser.role === 'Admin' || currentUser.role === 'Project Manager';
 
   // Modals
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -175,6 +180,30 @@ export const IssuesPage: React.FC = () => {
     }
   }, [filteredIssues, sortBy]);
 
+  const totalPages = Math.max(1, Math.ceil(sortedIssues.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedIssues = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return sortedIssues.slice(start, start + pageSize);
+  }, [sortedIssues, safePage, pageSize]);
+
+  React.useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, selectedSupportLevel, selectedStatus, selectedPriority, selectedAssignee, selectedProject, selectedType, selectedSLA, sortBy, pageSize]);
+
+  React.useEffect(() => {
+    if (!isSaveFilterOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsSaveFilterOpen(false);
+        setEditingFilterId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isSaveFilterOpen]);
+
   const resetAllFilters = () => {
     setSearchQuery('');
     setSelectedSupportLevel('ALL');
@@ -253,6 +282,7 @@ export const IssuesPage: React.FC = () => {
           <div className="flex items-center border border-zinc-200 dark:border-zinc-800 rounded-lg p-0.5 bg-zinc-100 dark:bg-zinc-900">
             <button
               onClick={() => setViewMode('table')}
+              aria-label="Table View"
               className={`p-1.5 rounded-md ${viewMode === 'table' ? 'bg-white dark:bg-zinc-800 text-blue-600 shadow-xs' : 'text-zinc-500'}`}
               title="Table View"
             >
@@ -260,6 +290,7 @@ export const IssuesPage: React.FC = () => {
             </button>
             <button
               onClick={() => setViewMode('cards')}
+              aria-label="Cards View"
               className={`p-1.5 rounded-md ${viewMode === 'cards' ? 'bg-white dark:bg-zinc-800 text-blue-600 shadow-xs' : 'text-zinc-500'}`}
               title="Cards View"
             >
@@ -267,13 +298,15 @@ export const IssuesPage: React.FC = () => {
             </button>
           </div>
 
-          <button
-            onClick={() => setIsCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
-          >
-            <Plus size={15} className="stroke-[2.5]" />
-            <span>Create Issue</span>
-          </button>
+          {canCreateIssue && (
+            <button
+              onClick={() => setIsCreateOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
+            >
+              <Plus size={15} className="stroke-[2.5]" />
+              <span>Create Issue</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -315,6 +348,7 @@ export const IssuesPage: React.FC = () => {
                     setNewFilterName(sf.name);
                     setIsSaveFilterOpen(true);
                   }}
+                  aria-label={`Rename or update filter preset ${sf.name}`}
                   className="p-1 text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400"
                   title="Rename or update filter preset"
                 >
@@ -322,6 +356,7 @@ export const IssuesPage: React.FC = () => {
                 </button>
                 <button
                   onClick={() => deleteFilter(sf.id)}
+                  aria-label={`Delete filter preset ${sf.name}`}
                   className="pr-2 pl-0.5 py-1 text-zinc-400 hover:text-rose-600"
                   title="Delete filter preset"
                 >
@@ -343,6 +378,7 @@ export const IssuesPage: React.FC = () => {
 
             <button
               onClick={resetAllFilters}
+              aria-label="Reset all filters"
               className="p-1.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 rounded shrink-0 ml-auto"
               title="Reset all filters"
             >
@@ -518,7 +554,7 @@ export const IssuesPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
-                {sortedIssues.map(issue => {
+                {paginatedIssues.map(issue => {
                   const assignee = users.find(u => u.id === issue.assigneeId);
                   const project = projects.find(p => p.id === issue.projectId);
 
@@ -608,9 +644,10 @@ export const IssuesPage: React.FC = () => {
                       {/* Actions */}
                       <td className="py-3 px-4 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {issue.supportLevel !== 'L3' && (
+                          {canCreateIssue && issue.supportLevel !== 'L3' && (
                             <button
                               onClick={() => setEscalatingIssue(issue)}
+                              aria-label={`Escalate ticket ${issue.id}`}
                               className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition"
                               title="Escalate ticket"
                             >
@@ -624,13 +661,16 @@ export const IssuesPage: React.FC = () => {
                           >
                             View
                           </button>
-                          <button
-                            onClick={() => setDeletingIssueId(issue.id)}
-                            className="p-1 rounded text-zinc-400 hover:text-rose-600 transition"
-                            title="Delete issue"
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                          {canDeleteIssue && (
+                            <button
+                              onClick={() => setDeletingIssueId(issue.id)}
+                              aria-label={`Delete issue ${issue.id}`}
+                              className="p-1 rounded text-zinc-400 hover:text-rose-600 transition"
+                              title="Delete issue"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -643,7 +683,7 @@ export const IssuesPage: React.FC = () => {
       ) : (
         /* Cards Grid View */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {sortedIssues.map(issue => {
+          {paginatedIssues.map(issue => {
             const assignee = users.find(u => u.id === issue.assigneeId);
             return (
               <div
@@ -706,22 +746,26 @@ export const IssuesPage: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-1">
-                      {issue.supportLevel !== 'L3' && (
+                      {canCreateIssue && issue.supportLevel !== 'L3' && (
                         <button
                           onClick={() => setEscalatingIssue(issue)}
+                          aria-label={`Escalate ticket ${issue.id}`}
                           className="p-1 rounded text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40"
                           title="Escalate"
                         >
                           <ArrowUpRight size={14} />
                         </button>
                       )}
-                      <button
-                        onClick={() => setDeletingIssueId(issue.id)}
-                        className="p-1 rounded text-zinc-400 hover:text-rose-500"
-                        title="Delete"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      {canDeleteIssue && (
+                        <button
+                          onClick={() => setDeletingIssueId(issue.id)}
+                          aria-label={`Delete issue ${issue.id}`}
+                          className="p-1 rounded text-zinc-400 hover:text-rose-500"
+                          title="Delete"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -735,11 +779,71 @@ export const IssuesPage: React.FC = () => {
         </div>
       )}
 
+      {/* Pagination Bar */}
+      {sortedIssues.length > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-xs">
+          <div className="text-zinc-600 dark:text-zinc-400">
+            Showing{' '}
+            <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+              {(safePage - 1) * pageSize + 1}
+            </span>
+            –
+            <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+              {Math.min(safePage * pageSize, sortedIssues.length)}
+            </span>{' '}
+            of{' '}
+            <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+              {sortedIssues.length}
+            </span>{' '}
+            tickets
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <label htmlFor="issues-page-size" className="text-zinc-500 dark:text-zinc-400">
+              Per page:
+            </label>
+            <select
+              id="issues-page-size"
+              value={pageSize}
+              onChange={e => setPageSize(Number(e.target.value))}
+              className="rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 px-2 py-1 text-xs"
+            >
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+              disabled={safePage <= 1}
+              className="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <span className="font-mono text-zinc-600 dark:text-zinc-300">
+              Page {safePage} of {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+              disabled={safePage >= totalPages}
+              className="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Save / Edit Filter Modal */}
       {isSaveFilterOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="save-filter-modal-title"
+        >
           <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl p-5 max-w-sm w-full shadow-2xl">
-            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            <h3 id="save-filter-modal-title" className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
               {editingFilterId ? 'Update Saved Filter Preset' : 'Save Current Filter Preset'}
             </h3>
             <p className="text-xs text-zinc-500 mt-1">

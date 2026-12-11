@@ -3,10 +3,13 @@ import { useApp } from '../../context/AppContext';
 import { useNavigate } from 'react-router-dom';
 import { ChevronDown, User, Settings as SettingsIcon, RotateCcw, Shield, LogOut } from 'lucide-react';
 import { SupportBadge } from '../common/SupportBadge';
+import { AccountSwitchForm } from '../common/AccountSwitchForm';
+import type { User as Account } from '../../types';
 
 export const UserSwitcher: React.FC = () => {
-  const { users, currentUser, switchUser, resetAllData, logout } = useApp();
+  const { users, currentUser, resetAllData, logout } = useApp();
   const [isOpen, setIsOpen] = useState(false);
+  const [target, setTarget] = useState<Account | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
@@ -14,6 +17,7 @@ export const UserSwitcher: React.FC = () => {
     function handleClickOutside(e: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setIsOpen(false);
+        setTarget(null);
       }
     }
     if (isOpen) {
@@ -25,28 +29,28 @@ export const UserSwitcher: React.FC = () => {
   return (
     <div className="relative" ref={dropdownRef}>
       <button
-        onClick={() => setIsOpen(prev => !prev)}
+        onClick={() => { setTarget(null); setIsOpen(prev => !prev); }}
         className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition text-left"
         title="Switch active user / view profile"
       >
-        {currentUser.avatar ? (
+        {currentUser?.avatar ? (
           <img
             src={currentUser.avatar}
-            alt={currentUser.name}
+            alt={currentUser.name || 'User'}
             className="w-7 h-7 rounded-full object-cover border border-zinc-200 dark:border-zinc-700 bg-zinc-100"
             referrerPolicy="no-referrer"
           />
         ) : (
           <div className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 flex items-center justify-center text-xs font-bold border border-zinc-200 dark:border-zinc-700">
-            {currentUser.name ? currentUser.name.charAt(0) : 'U'}
+            {currentUser?.name ? currentUser.name.charAt(0) : 'U'}
           </div>
         )}
         <div className="hidden md:block">
           <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 leading-none">
-            {currentUser.name}
+            {currentUser?.name || 'User'}
           </div>
           <div className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-            {currentUser.role}
+            {currentUser?.role || 'Viewer'}
           </div>
         </div>
         <ChevronDown size={14} className="text-zinc-400 shrink-0" />
@@ -57,31 +61,31 @@ export const UserSwitcher: React.FC = () => {
           {/* Active User Header */}
           <div className="p-3.5 border-b border-zinc-100 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/50">
             <div className="flex items-center gap-3">
-              {currentUser.avatar ? (
+              {currentUser?.avatar ? (
                 <img
                   src={currentUser.avatar}
-                  alt={currentUser.name}
+                  alt={currentUser.name || 'User'}
                   className="w-10 h-10 rounded-full object-cover border border-zinc-200 dark:border-zinc-700"
                   referrerPolicy="no-referrer"
                 />
               ) : (
                 <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 flex items-center justify-center text-sm font-bold border border-zinc-200 dark:border-zinc-700">
-                  {currentUser.name ? currentUser.name.charAt(0) : 'U'}
+                  {currentUser?.name ? currentUser.name.charAt(0) : 'U'}
                 </div>
               )}
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                  {currentUser.name}
+                  {currentUser?.name || 'User'}
                 </p>
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                  {currentUser.email}
+                  {currentUser?.email || ''}
                 </p>
                 <div className="flex items-center gap-1 mt-1.5 flex-wrap">
-                  {currentUser.supportLevels.map(lvl => (
+                  {(currentUser?.supportLevels || []).map(lvl => (
                     <SupportBadge key={lvl} level={lvl} size="sm" showLabel={false} />
                   ))}
                   <span className="text-[10px] text-zinc-400 font-mono px-1 bg-zinc-200 dark:bg-zinc-800 rounded">
-                    {currentUser.role}
+                    {currentUser?.role || 'Viewer'}
                   </span>
                 </div>
               </div>
@@ -91,18 +95,16 @@ export const UserSwitcher: React.FC = () => {
           {/* Switch Demo Role Section */}
           <div className="p-2 border-b border-zinc-100 dark:border-zinc-800">
             <div className="px-2 py-1 text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
-              Switch Active User (Demo)
+              Switch Active User
             </div>
             <div className="max-h-48 overflow-y-auto space-y-0.5 mt-1">
-              {users.map(u => (
+              {target ? <AccountSwitchForm user={target} onClose={() => setTarget(null)} /> : (users || []).map(u => (
                 <button
                   key={u.id}
-                  onClick={() => {
-                    switchUser(u.id);
-                    setIsOpen(false);
-                  }}
+                  onClick={() => setTarget(u)}
+                  disabled={u.id === currentUser?.id}
                   className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs transition flex items-center justify-between ${
-                    u.id === currentUser.id
+                    u.id === currentUser?.id
                       ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-medium'
                       : 'hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
                   }`}

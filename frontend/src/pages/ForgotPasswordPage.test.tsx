@@ -45,4 +45,21 @@ describe('ForgotPasswordPage', () => {
       expect(screen.getByText('Request Received')).toBeTruthy();
     });
   });
+  it('keeps the form available and displays the service error if delivery is unavailable', async () => {
+    const request = vi.spyOn(authApi, 'forgotPassword')
+      .mockRejectedValueOnce(new Error('503 Password recovery is temporarily unavailable.'));
+    try {
+      render(<MemoryRouter><ForgotPasswordPage /></MemoryRouter>);
+      fireEvent.change(screen.getByLabelText('Work Email Address'), {
+        target: { value: 'audit@example.test' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Send Reset Link' }));
+
+      expect(await screen.findByText('Service is temporarily unavailable. Please try again shortly.')).toBeTruthy();
+      expect(screen.queryByText('Request Received')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Send Reset Link' })).toBeTruthy();
+    } finally {
+      request.mockRestore();
+    }
+  });
 });

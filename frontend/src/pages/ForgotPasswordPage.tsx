@@ -41,7 +41,7 @@ export const ForgotPasswordPage: React.FC = () => {
       const response = await authApi.forgotPassword(email.trim());
       setSuccessMessage(
         response.message ||
-          'If an account exists for that email, a reset link has been sent.',
+          'If the address is registered and delivery succeeds, a reset link will arrive by email.',
       );
       setEmail('');
     } catch (err) {
@@ -108,10 +108,6 @@ export const ForgotPasswordPage: React.FC = () => {
                   </p>
                   <p className="text-xs text-emerald-700 dark:text-emerald-300 mt-0.5">
                     {successMessage}
-                  </p>
-                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-2">
-                    <strong>Development mode:</strong> Check the backend server
-                    console for the reset link.
                   </p>
                 </div>
               </div>

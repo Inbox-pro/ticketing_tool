@@ -31,6 +31,18 @@ export const EscalateModal: React.FC<Props> = ({ isOpen, issue, onClose }) => {
     }
   }, [isOpen, issue]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   // Filter available target levels
@@ -50,7 +62,12 @@ export const EscalateModal: React.FC<Props> = ({ isOpen, issue, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="escalate-modal-title"
+    >
       <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <form onSubmit={handleSubmit}>
           {/* Header */}
@@ -60,7 +77,7 @@ export const EscalateModal: React.FC<Props> = ({ isOpen, issue, onClose }) => {
                 <ArrowUpRight size={18} />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                <h3 id="escalate-modal-title" className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
                   Escalate Ticket {issue.id}
                 </h3>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
@@ -71,6 +88,7 @@ export const EscalateModal: React.FC<Props> = ({ isOpen, issue, onClose }) => {
             <button
               type="button"
               onClick={onClose}
+              aria-label="Close modal"
               className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 p-1 rounded-md transition"
             >
               <X size={18} />
