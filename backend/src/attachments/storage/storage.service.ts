@@ -133,11 +133,14 @@ export class StorageService implements OnModuleInit {
           // Private store: fetch authenticated binary stream
           const blobRes = await get(blobKey, this.getBlobOptions({ access: 'private' }));
           if (blobRes && (blobRes as any).stream) {
-            const chunks: Buffer[] = [];
+            const chunks: Uint8Array[] = [];
             for await (const chunk of (blobRes as any).stream) {
-              chunks.push(Buffer.from(chunk));
+              chunks.push(Buffer.from(chunk) as unknown as Uint8Array);
             }
-            await fs.promises.writeFile(filePath, Buffer.concat(chunks));
+            await fs.promises.writeFile(
+              filePath,
+              Buffer.concat(chunks) as unknown as NodeJS.ArrayBufferView,
+            );
             return filePath;
           }
         } else {
@@ -147,7 +150,10 @@ export class StorageService implements OnModuleInit {
             const res = await fetch(details.downloadUrl);
             if (res.ok) {
               const arrayBuffer = await res.arrayBuffer();
-              await fs.promises.writeFile(filePath, Buffer.from(arrayBuffer));
+              await fs.promises.writeFile(
+                filePath,
+                Buffer.from(arrayBuffer) as unknown as NodeJS.ArrayBufferView,
+              );
               return filePath;
             }
           }
@@ -171,7 +177,7 @@ export class StorageService implements OnModuleInit {
 
     // 1. Write to local cache/disk
     try {
-      await fs.promises.writeFile(filePath, buffer);
+      await fs.promises.writeFile(filePath, buffer as unknown as NodeJS.ArrayBufferView);
       localWritten = true;
     } catch (fsErr: any) {
       this.logger.warn(`Failed writing to local path ${filePath}: ${fsErr.message}`);
