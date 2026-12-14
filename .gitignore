@@ -20,3 +20,6 @@ load-test/bin/
 backend/uploads/attachments/*
 !backend/uploads/attachments/.gitkeep
 
+
+.vercel
+.env*
